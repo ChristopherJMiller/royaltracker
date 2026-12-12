@@ -192,7 +192,7 @@
               "org.opencontainers.image.title" = bin.pname;
               "org.opencontainers.image.description" =
                 "Cruise Planner price-drop bot (Royal Caribbean + Celebrity)";
-              "org.opencontainers.image.licenses" = "MIT";
+              "org.opencontainers.image.licenses" = "PolyForm-Noncommercial-1.0.0";
             };
           };
         };

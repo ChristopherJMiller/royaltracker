@@ -55,4 +55,4 @@ This is a personal-use bot using your own credentials — same posture as the op
 
 ## License
 
-MIT.
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for personal use, hobby projects and noncommercial organizations. No commercial use, including paid price-tracking services.
