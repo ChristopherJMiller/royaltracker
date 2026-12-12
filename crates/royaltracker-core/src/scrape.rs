@@ -117,6 +117,9 @@ pub struct ScrapeOutcome {
     pub diffs_notified: usize,
     /// Watches not fetched because their booking has sailed.
     pub skipped_departed: usize,
+    /// RCG watches not fetched because no account authenticated for their
+    /// brand this run. Non-zero means prices went uncollected.
+    pub skipped_no_client: usize,
 }
 
 /// One scrape pass over all active watched products.
@@ -149,6 +152,7 @@ pub async fn run_scrape_cycle(
     let mut diffs_detected = 0;
     let mut diffs_notified = 0;
     let mut diffs_to_mark: Vec<i64> = Vec::new();
+    let mut skipped_no_client = 0;
     let (watched, skipped_departed) = watches_to_price(watched, bookings_by_res, today);
     if skipped_departed > 0 {
         info!(skipped_departed, "skipping watches on bookings that have sailed");
@@ -234,6 +238,7 @@ pub async fn run_scrape_cycle(
                     brand = %booking.brand,
                     "no authenticated client for brand; skipping"
                 );
+                skipped_no_client += 1;
                 continue;
             };
 
@@ -374,6 +379,7 @@ pub async fn run_scrape_cycle(
         diffs_detected,
         diffs_notified,
         skipped_departed,
+        skipped_no_client,
     }
 }
 

@@ -34,8 +34,8 @@ royaltracker-web       = { path = "crates/royaltracker-web", default-features = 
 
 tokio       = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "signal"] }
 sqlx        = { version = "0.8", default-features = false }
-wreq        = { version = "6.0.0-rc.28", features = ["json", "form", "cookies", "gzip", "brotli", "deflate"] }
-wreq-util   = "3.0.0-rc.10"
+wreq        = { version = "6.0.0-rc.31", features = ["json", "form", "cookies", "gzip", "brotli", "deflate"] }
+wreq-util   = "3.0.0-rc.14"
 teloxide    = { version = "0.17", default-features = false, features = ["macros", "ctrlc_handler", "rustls"] }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"

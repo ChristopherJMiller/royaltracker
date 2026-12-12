@@ -174,8 +174,8 @@ async fn main() -> Result<()> {
     // Phase B: per-booking price scrape with fan-out. Each watched product is
     // fetched exactly once regardless of how many users share the booking.
     if clients_by_brand.is_empty() && princess_client.is_none() {
-        warn!("no authenticated clients available; skipping price scrape");
-        return Ok(());
+        // Fail the Job: a green run that priced nothing hid a 3-day outage.
+        anyhow::bail!("no authenticated clients available; price scrape skipped");
     }
 
     let watched = repo.list_active_watched().await.context("list watched")?;
@@ -201,10 +201,22 @@ async fn main() -> Result<()> {
         diffs = outcome.diffs_detected,
         notified = outcome.diffs_notified,
         skipped_departed = outcome.skipped_departed,
+        skipped_no_client = outcome.skipped_no_client,
         watched = watched.len(),
         bookings = bookings_by_res.len(),
         "scrape complete"
     );
+
+    // Exit non-zero so the Job fails visibly. Before this, every RCG login
+    // being refused (Akamai 403 on profileBookings, 2026-12-09) still ended in
+    // a "Complete" Job that had written nothing.
+    if outcome.skipped_no_client > 0 {
+        anyhow::bail!(
+            "{} of {} watches skipped: no authenticated client for their brand",
+            outcome.skipped_no_client,
+            watched.len()
+        );
+    }
 
     Ok(())
 }

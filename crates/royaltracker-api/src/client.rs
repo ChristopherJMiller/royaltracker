@@ -24,10 +24,14 @@ pub struct CruiseClientConfig {
     pub user_agent: String,
 }
 
-/// UA must match the TLS fingerprint set by `Emulation::Chrome145` below — Akamai
-/// Bot Manager fingerprints both and flags mismatches (this is what broke us on
-/// 2026-05-17: Firefox UA on top of Chrome JA3 started getting 403s/404s).
-pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+/// UA must match the TLS fingerprint set by `EMULATED_PROFILE` / `EMULATED_PLATFORM`
+/// below: Akamai Bot Manager fingerprints both and flags mismatches (this is what
+/// broke us on 2026-05-17: Firefox UA on top of Chrome JA3 started getting
+/// 403s/404s). Bump all three together. A stale browser version is itself a
+/// signal: Chrome 145 started getting 403s on profileBookings on 2026-12-09.
+pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
+const EMULATED_PROFILE: wreq_util::Profile = wreq_util::Profile::Chrome149;
+const EMULATED_PLATFORM: wreq_util::Platform = wreq_util::Platform::Linux;
 
 impl CruiseClientConfig {
     pub fn web(brand: Brand, username: String, password: String, basic_auth_b64: String) -> Self {
@@ -54,7 +58,12 @@ pub struct CruiseClient {
 /// the public (appkey-only) client so both present the same browser fingerprint.
 pub fn build_emulated_client() -> Result<wreq::Client, ApiError> {
     Ok(wreq::Client::builder()
-        .emulation(wreq_util::Emulation::Chrome145)
+        .emulation(
+            wreq_util::Emulation::builder()
+                .profile(EMULATED_PROFILE)
+                .platform(EMULATED_PLATFORM)
+                .build(),
+        )
         .timeout(std::time::Duration::from_secs(30))
         .cookie_store(true)
         .build()?)
