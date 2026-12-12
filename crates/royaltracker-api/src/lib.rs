@@ -23,3 +23,7 @@ pub use public::{
 
 pub const WEB_APP_KEY: &str = "hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm";
 pub const MOBILE_APP_KEY: &str = "cdCNc04srNq4rBvKofw1aC50dsdSaPuc";
+/// The Android app's User-Agent, sent with `MOBILE_APP_KEY`. Same value as
+/// jdeath/CheckRoyalCaribbeanPrice (7036b6e, 2026-12-09).
+pub const MOBILE_USER_AGENT: &str =
+    "royal/1.82.1 (com.rccl.royalcaribbean; build:2593; android 15) okhttp/4.12.1";

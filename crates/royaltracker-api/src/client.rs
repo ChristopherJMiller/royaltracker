@@ -9,7 +9,7 @@ use tracing::{debug, instrument};
 use crate::auth::{build_token_state, OAuthTokenResponse, TokenState};
 use crate::catalog::ProductPrice;
 use crate::error::ApiError;
-use crate::WEB_APP_KEY;
+use crate::{MOBILE_APP_KEY, MOBILE_USER_AGENT, WEB_APP_KEY};
 
 #[derive(Debug, Clone)]
 pub struct CruiseClientConfig {
@@ -27,8 +27,7 @@ pub struct CruiseClientConfig {
 /// UA must match the TLS fingerprint set by `EMULATED_PROFILE` / `EMULATED_PLATFORM`
 /// below: Akamai Bot Manager fingerprints both and flags mismatches (this is what
 /// broke us on 2026-05-17: Firefox UA on top of Chrome JA3 started getting
-/// 403s/404s). Bump all three together. A stale browser version is itself a
-/// signal: Chrome 145 started getting 403s on profileBookings on 2026-12-09.
+/// 403s/404s). Bump all three together.
 pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
 const EMULATED_PROFILE: wreq_util::Profile = wreq_util::Profile::Chrome149;
 const EMULATED_PLATFORM: wreq_util::Platform = wreq_util::Platform::Linux;
@@ -49,6 +48,8 @@ impl CruiseClientConfig {
 pub struct CruiseClient {
     cfg: CruiseClientConfig,
     http: wreq::Client,
+    /// Presents as the Android app; used only for `profileBookings`.
+    app_http: wreq::Client,
     token: Arc<Mutex<Option<TokenState>>>,
     warmed: Arc<Mutex<bool>>,
 }
@@ -66,6 +67,25 @@ pub fn build_emulated_client() -> Result<wreq::Client, ApiError> {
         )
         .timeout(std::time::Duration::from_secs(30))
         .cookie_store(true)
+        .build()?)
+}
+
+/// An okhttp-emulated client that presents as the Android app.
+///
+/// Since 2026-12-09 Akamai requires an `akamai-bm-telemetry` header (browser
+/// sensor data) on `profileBookings` for the web appkey, and answers 403
+/// without it. The app's appkey is not held to that, so this one call goes
+/// out as the app: okhttp TLS fingerprint, app User-Agent, app key. Same
+/// workaround as jdeath/CheckRoyalCaribbeanPrice (4162995).
+pub fn build_app_client() -> Result<wreq::Client, ApiError> {
+    Ok(wreq::Client::builder()
+        .emulation(
+            wreq_util::Emulation::builder()
+                .profile(wreq_util::Profile::OkHttp4_12)
+                .platform(wreq_util::Platform::Android)
+                .build(),
+        )
+        .timeout(std::time::Duration::from_secs(30))
         .build()?)
 }
 
@@ -88,9 +108,11 @@ pub async fn warm_up_host(http: &wreq::Client, user_agent: &str, host: &str) -> 
 impl CruiseClient {
     pub fn new(cfg: CruiseClientConfig) -> Result<Self, ApiError> {
         let http = build_emulated_client()?;
+        let app_http = build_app_client()?;
         Ok(Self {
             cfg,
             http,
+            app_http,
             token: Arc::new(Mutex::new(None)),
             warmed: Arc::new(Mutex::new(false)),
         })
@@ -206,11 +228,17 @@ impl CruiseClient {
             brand.code()
         );
 
-        let mut req = self.http.get(&url);
-        for (k, v) in self.auth_headers(&token) {
-            req = req.header(k, v);
-        }
-        let resp = req.send().await?;
+        // As the app, not the web client: see `build_app_client`.
+        let resp = self
+            .app_http
+            .get(&url)
+            .header("Access-Token", &token.access_token)
+            .header("AppKey", MOBILE_APP_KEY)
+            .header("Account-Id", &token.account_id)
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .header("Accept", "application/json")
+            .send()
+            .await?;
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
