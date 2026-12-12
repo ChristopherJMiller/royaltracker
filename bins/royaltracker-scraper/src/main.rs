@@ -4,6 +4,7 @@ use royaltracker_api::{
     CruiseClient, PacingConfig, PublicClient, PublicClientConfig, DEFAULT_USER_AGENT,
 };
 use royaltracker_config::{Config, PacingSettings};
+use royaltracker_core::princess::PRINCESS_NO_BOOKING_MSG;
 use royaltracker_core::{
     apply_order_reads, discover_account, read_account_orders, run_public_sweep, run_scrape_cycle,
     unread_bookings,
@@ -142,12 +143,27 @@ async fn main() -> Result<()> {
             Err(e) => {
                 order_reads.extend(unread_bookings(&user_bookings, &[], today));
                 warn!(account = active.account.id, error = %e, "account discovery failed");
-                let _ = royaltracker_telegram::send_text(
-                    &bot,
-                    active.user.telegram_chat_id,
-                    format!("⚠️ Today's price check failed: {e}"),
-                )
-                .await;
+                // `active` was read before this run recorded its outcome, so
+                // its `last_login_error` is the previous run's.
+                let notice = login_failure_notice(
+                    active.account.line,
+                    active.account.last_login_error.as_deref(),
+                    &e.to_string(),
+                );
+                match notice {
+                    Some(text) => {
+                        let _ = royaltracker_telegram::send_text(
+                            &bot,
+                            active.user.telegram_chat_id,
+                            text,
+                        )
+                        .await;
+                    }
+                    None => info!(
+                        account = active.account.id,
+                        "first failed sign-in in a row; not telling the user yet"
+                    ),
+                }
             }
         }
     }
@@ -330,4 +346,89 @@ async fn dump_orders(cfg: &Config) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The Telegram text for an account whose sign-in failed this run, or `None`
+/// to stay quiet. `previous_error` is the account's `last_login_error` as it
+/// stood before this run.
+///
+/// One failure is often the cruise line's own blip: Princess refused both
+/// accounts once on 2026-12-12 and took them four hours later. So the user
+/// hears about it only when the previous run failed too, and daily after that
+/// until it works again.
+fn login_failure_notice(
+    line: CruiseLine,
+    previous_error: Option<&str>,
+    error: &str,
+) -> Option<String> {
+    const ERROR_MAX: usize = 120;
+    // Signed in but found no booking: not a failed sign-in.
+    let failed_before = previous_error.is_some_and(|e| e != PRINCESS_NO_BOOKING_MSG);
+    if !failed_before {
+        return None;
+    }
+    let error = match error.char_indices().nth(ERROR_MAX) {
+        Some((cut, _)) => format!("{}…", &error[..cut]),
+        None => error.to_string(),
+    };
+    // Princess prices come from the guest client, not the account. RCG
+    // pricing can need it, and fails the Job (and pages) when it does.
+    let prices = match line {
+        CruiseLine::Princess => " Price checks carry on as usual.",
+        CruiseLine::Rcg => "",
+    };
+    Some(format!(
+        "⚠️ Couldn't sign in to your {} account on the last two daily checks ({error}).{prices} \
+         New or changed bookings on it won't show up until sign-in works. If you changed the \
+         password, re-link the account in the Mini App.",
+        line.label()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ERR: &str = r#"status 401: {"status":401,"error":"Unauthorized"}"#;
+
+    #[test]
+    fn first_failure_stays_quiet() {
+        assert_eq!(login_failure_notice(CruiseLine::Princess, None, ERR), None);
+        assert_eq!(login_failure_notice(CruiseLine::Rcg, None, ERR), None);
+    }
+
+    #[test]
+    fn no_booking_last_time_is_not_a_failure() {
+        let prev = Some(PRINCESS_NO_BOOKING_MSG);
+        assert_eq!(login_failure_notice(CruiseLine::Princess, prev, ERR), None);
+    }
+
+    #[test]
+    fn second_failure_in_a_row_tells_the_user() {
+        let msg =
+            login_failure_notice(CruiseLine::Princess, Some("status 401"), ERR).expect("notice");
+        assert!(msg.contains("Princess"), "{msg}");
+        assert!(msg.contains("last two daily checks"), "{msg}");
+        assert!(msg.contains("401"), "{msg}");
+        assert!(!msg.contains("price check failed"), "{msg}");
+    }
+
+    #[test]
+    fn princess_notice_says_prices_still_checked_but_rcg_does_not() {
+        // Princess prices come from the guest client, so they don't need the
+        // account; RCG pricing can need it.
+        let p = login_failure_notice(CruiseLine::Princess, Some("x"), ERR).unwrap();
+        let r = login_failure_notice(CruiseLine::Rcg, Some("x"), ERR).unwrap();
+        assert!(p.contains("Price checks carry on as usual"), "{p}");
+        assert!(!r.contains("Price checks carry on"), "{r}");
+        assert!(r.contains("Royal Caribbean & Celebrity"), "{r}");
+    }
+
+    #[test]
+    fn long_errors_are_shortened() {
+        let long = "x".repeat(500);
+        let msg = login_failure_notice(CruiseLine::Princess, Some("x"), &long).unwrap();
+        assert!(msg.len() < 400, "{} chars: {msg}", msg.len());
+        assert!(msg.contains('…'), "{msg}");
+    }
 }
