@@ -22,7 +22,7 @@ cargo run -p royaltracker-scraper --no-default-features --features sqlite
 
 Two binaries, one image:
 - **`royaltracker-bot`** — long-poll Telegram dispatcher + Mini App HTTP server, runs as a Deployment
-- **`royaltracker-scraper`** — one-shot, runs as a CronJob, fetches today's prices and notifies on drops ≥$1 and ≥1%
+- **`royaltracker-scraper`** — one-shot, runs as a CronJob, fetches today's prices and stock, and notifies on drops ≥$1 and ≥1%, and when an item you haven't booked comes back in stock or drops to its last few seats (the line's own "low stock")
 
 ## Configuration
 

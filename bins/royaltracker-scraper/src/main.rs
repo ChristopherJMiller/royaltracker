@@ -216,6 +216,7 @@ async fn main() -> Result<()> {
         snapshots = outcome.snapshots_written,
         diffs = outcome.diffs_detected,
         notified = outcome.diffs_notified,
+        stock_alerts = outcome.stock_alerts_sent,
         skipped_departed = outcome.skipped_departed,
         skipped_no_client = outcome.skipped_no_client,
         watched = watched.len(),

@@ -411,6 +411,26 @@ function BookedRow({ booked }) {
     </div>`;
 }
 
+// Stock from the latest snapshot: "Sold out", "Only 2 left", "41 left", plus
+// the seats in each departure when there are several. Nothing for an item the
+// line doesn't limit (drinks, Wi-Fi) or doesn't report on (Princess).
+function StockRow({ stock }) {
+  if (!stock) return null;
+  let text = null;
+  if (stock.level === "sold_out") text = "Sold out";
+  else if (stock.left != null) text = stock.level === "low" ? `Only ${stock.left} left` : `${stock.left} left`;
+  if (!text) return null;
+  const tone = stock.level === "sold_out" ? "bg-red-100 text-red-900"
+    : stock.level === "low" ? "bg-amber-100 text-amber-900"
+    : "border border-tg-hint/40";
+  return html`
+    <div class="flex flex-wrap items-center gap-1.5 mt-1">
+      <span class="text-xs font-medium rounded-full px-2 py-0.5 ${tone}">${text}</span>
+      ${stock.departures.length > 1 && html`
+        <span class="text-xs text-tg-hint">${stock.departures.join(" · ")} per departure</span>`}
+    </div>`;
+}
+
 function alertSummary(w, cur) {
   if (w.alert_mode === "below_paid") {
     return "🔔 below what you paid";
@@ -439,6 +459,7 @@ function WatchedList({ watched, booking, onOpen, onRemove }) {
                 ${w.latest_price != null ? fmtMoney(w.latest_price, booking.currency) : "—"}
               </span>
             </div>
+            <${StockRow} stock=${w.stock} />
             <${BookedRow} booked=${w.booked} />
             <div class="text-xs text-tg-hint mt-1">
               ${alertSummary(w, booking.currency)} · ${stale ? html`<span class="text-yellow-500">⚠ ${stale}</span> · ` : ""}tap for chart →
@@ -769,6 +790,11 @@ function AlertEditor({ watched, currency, onSaved }) {
         Threshold mode fires once when the price crosses below — no spam if it
         keeps dropping below the line.
       </p>
+      ${watched.stock && !watched.booked && html`
+        <p class="text-xs text-tg-hint">
+          Whatever you pick, you also get a message when it comes back in stock
+          after selling out, and once when it drops to its last few seats.
+        </p>`}
       <button onClick=${save} disabled=${busy}
               class="w-full bg-tg-button text-tg-btext rounded-lg px-3 py-2 font-medium hover:opacity-90 transition disabled:opacity-50">
         ${busy ? "Saving…" : "Save alert"}
@@ -910,6 +936,7 @@ function ProductDetail({ watched, currency, onBack, onRemoved, refreshWatched })
       <button onClick=${onBack} class="text-tg-link text-sm">← Back</button>
       <h2 class="text-lg font-medium">${watched.label || watched.product_code}</h2>
       <p class="text-sm text-tg-hint">${meta}</p>
+      <${StockRow} stock=${watched.stock} />
       <div class="bg-tg-secondary rounded-lg p-3">
         <canvas ref=${canvasRef} height="220"></canvas>
       </div>

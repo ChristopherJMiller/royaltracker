@@ -2,7 +2,7 @@ use chrono::{NaiveDate, Utc};
 use crate::princess::PrincessPriceCache;
 use royaltracker_api::princess::PrincessGuestClient;
 use royaltracker_api::{CruiseClient, ProductPrice};
-use royaltracker_notify::{NotifyTarget, Notifier, PaidComparison, PriceDropAlert};
+use royaltracker_notify::{NotifyTarget, Notifier, PaidComparison, PriceDropAlert, TextAlert};
 use royaltracker_storage::{CatalogEntry, PriceRepo};
 use royaltracker_types::{
     format_money, BookedItem, Booking, Brand, Diff, PaidUnit, PriceSnapshot, WatchedProduct,
@@ -14,6 +14,7 @@ use crate::booked::{
     paid_status, round2, savings_breakdown, should_alert_below_paid, today_total, PaidStatus,
 };
 use crate::diff::detect_diff;
+use crate::stock::{stock_alert, stock_alert_text};
 
 /// How a watch's fresh price is judged.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,6 +121,8 @@ pub struct ScrapeOutcome {
     /// RCG watches not fetched because no account authenticated for their
     /// brand this run. Non-zero means prices went uncollected.
     pub skipped_no_client: usize,
+    /// "Back in stock" / "selling out" messages delivered (one per chat).
+    pub stock_alerts_sent: usize,
 }
 
 /// One scrape pass over all active watched products.
@@ -153,6 +156,7 @@ pub async fn run_scrape_cycle(
     let mut diffs_notified = 0;
     let mut diffs_to_mark: Vec<i64> = Vec::new();
     let mut skipped_no_client = 0;
+    let mut stock_alerts_sent = 0;
     let (watched, skipped_departed) = watches_to_price(watched, bookings_by_res, today);
     if skipped_departed > 0 {
         info!(skipped_departed, "skipping watches on bookings that have sailed");
@@ -276,6 +280,33 @@ pub async fn run_scrape_cycle(
 
         let key = (w.reservation_id.clone(), w.product_code.clone());
         let item = booked_index.get(&key);
+        let label = w.label.clone().unwrap_or_else(|| w.product_code.clone());
+        let catalog_entry = catalog_index.get(&key);
+        let unit_label = live_unit
+            .as_deref()
+            .or_else(|| catalog_entry.and_then(|e| e.unit_label.as_deref()));
+        let itinerary = itinerary_label(booking);
+
+        // Stock alerts go out on their own, whatever the price did.
+        if let Some(alert) = stock_alert(previous.as_ref(), &current, item.is_some()) {
+            let price = current.adult_promo_price.map(|p| {
+                let money = format_money(p, booking.currency.as_deref());
+                match unit_label.map(str::trim).filter(|u| !u.is_empty()) {
+                    Some(u) => format!("{money} {u}"),
+                    None => money,
+                }
+            });
+            let (headline, text) = stock_alert_text(&alert, &label, &itinerary, price.as_deref());
+            info!(watched_id = w.id, %headline, "stock alert");
+            let text_alert = TextAlert { title: &headline, body: &text, manage_url: None };
+            for chat_id in subscribers(repo, &mut subscribers_cache, &w.reservation_id).await {
+                match notifier.notify_text(&NotifyTarget::Telegram { chat_id }, &text_alert).await {
+                    Ok(()) => stock_alerts_sent += 1,
+                    Err(e) => warn!(error = %e, chat_id, "stock alert send failed"),
+                }
+            }
+        }
+
         let fresh = fresh_orders.contains(&w.reservation_id);
         let (diff, paid) = match (paid_decision(w, item, fresh, &current), item) {
             (PaidDecision::Skip, _) => continue,
@@ -298,19 +329,7 @@ pub async fn run_scrape_cycle(
         };
         diffs_detected += 1;
 
-        // Resolve fan-out targets (cached per reservation).
-        let chat_ids = match subscribers_cache.get(&w.reservation_id) {
-            Some(v) => v.clone(),
-            None => {
-                let subs = repo
-                    .list_subscribers_for_reservation(&w.reservation_id)
-                    .await
-                    .unwrap_or_default();
-                let ids: Vec<i64> = subs.into_iter().map(|s| s.telegram_chat_id).collect();
-                subscribers_cache.insert(w.reservation_id.clone(), ids.clone());
-                ids
-            }
-        };
+        let chat_ids = subscribers(repo, &mut subscribers_cache, &w.reservation_id).await;
 
         if chat_ids.is_empty() {
             warn!(
@@ -326,14 +345,7 @@ pub async fn run_scrape_cycle(
             continue;
         }
 
-        let label = w.label.clone().unwrap_or_else(|| w.product_code.clone());
-        let catalog_entry = catalog_index
-            .get(&(w.reservation_id.clone(), w.product_code.clone()));
         let msrp_label = catalog_entry.and_then(|e| e.base_price_label.as_deref());
-        let unit_label = live_unit
-            .as_deref()
-            .or_else(|| catalog_entry.and_then(|e| e.unit_label.as_deref()));
-        let itinerary = itinerary_label(booking);
         let alert = PriceDropAlert {
             label: &label,
             diff: &diff,
@@ -380,7 +392,28 @@ pub async fn run_scrape_cycle(
         diffs_notified,
         skipped_departed,
         skipped_no_client,
+        stock_alerts_sent,
     }
+}
+
+/// Telegram chats subscribed to a reservation, looked up once per run.
+async fn subscribers(
+    repo: &dyn PriceRepo,
+    cache: &mut HashMap<String, Vec<i64>>,
+    reservation_id: &str,
+) -> Vec<i64> {
+    if let Some(ids) = cache.get(reservation_id) {
+        return ids.clone();
+    }
+    let ids: Vec<i64> = repo
+        .list_subscribers_for_reservation(reservation_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.telegram_chat_id)
+        .collect();
+    cache.insert(reservation_id.to_owned(), ids.clone());
+    ids
 }
 
 /// The watches still worth pricing, plus how many were dropped because their

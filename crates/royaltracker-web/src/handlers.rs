@@ -3,7 +3,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use royaltracker_storage::{CatalogEntry, DeckPlan, HistoryPoint, PriceRepo};
 use royaltracker_core::booked::{paid_label, paid_status, today_total, PaidStatus};
-use royaltracker_types::{format_money, AlertMode, BookedItem, Booking, PriceSnapshot};
+use royaltracker_types::{format_money, AlertMode, BookedItem, Booking, PriceSnapshot, Stock};
 use std::collections::HashMap;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -552,6 +552,9 @@ pub struct WatchedDto {
     /// when it's older than the daily scrape cadence, so a silently-failed
     /// fetch (which writes no snapshot) doesn't masquerade as a live price.
     pub latest_fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Stock in the latest snapshot; `None` when the line doesn't say
+    /// (Princess) or nothing has been fetched yet.
+    pub stock: Option<Stock>,
     /// Set when the cabin has bought this item (from order history).
     pub booked: Option<BookedDto>,
 }
@@ -620,6 +623,7 @@ pub async fn list_watched(
             .find(|i| i.product_code == w.product_code)
             .map(|i| booked_dto(i, latest.as_ref(), booking.nights, booking.currency.as_deref()));
         let latest_price = latest.as_ref().and_then(|s| s.adult_promo_price);
+        let stock = latest.as_ref().and_then(|s| Stock::from_raw(&s.raw_response));
         let latest_fetched_at = latest.map(|s| s.fetched_at);
         out.push(WatchedDto {
             id: w.id,
@@ -635,6 +639,7 @@ pub async fn list_watched(
             alert_threshold: w.alert_threshold,
             latest_price,
             latest_fetched_at,
+            stock,
             booked,
         });
     }

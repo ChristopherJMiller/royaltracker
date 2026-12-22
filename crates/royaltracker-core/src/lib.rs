@@ -6,6 +6,7 @@ pub mod jitter;
 pub mod princess;
 pub mod public_sweep;
 pub mod scrape;
+pub mod stock;
 
 pub use booked::{apply_order_reads, read_account_orders, unread_bookings, OrderRead, OrderTarget};
 pub use bookings::{discover_account, discover_with_clients, AccountDiscovery};
@@ -18,3 +19,4 @@ pub use princess::{
 pub use jitter::{jittered_delay, sleep_with_jitter};
 pub use public_sweep::{run_public_sweep, PublicSweepConfig, PublicSweepOutcome};
 pub use scrape::{run_scrape_cycle, ScrapeOutcome};
+pub use stock::{stock_alert, stock_alert_text, StockAlert};
