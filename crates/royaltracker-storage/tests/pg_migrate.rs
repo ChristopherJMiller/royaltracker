@@ -1,4 +1,4 @@
-//! Postgres migrations 0012-0014 and the booking upsert on the migrated schema.
+//! Postgres migrations 0012-0014 and 0017, and the booking upsert on the migrated schema.
 //! Skips unless PG_TEST_URL points at an empty scratch database.
 #![cfg(feature = "postgres")]
 
@@ -50,7 +50,48 @@ async fn legacy_user_becomes_rcg_account_and_combo_voyages_coexist() {
     .await
     .unwrap();
 
+    // Then to 0016, and give the accounts the sign-in outcomes 0017 seeds
+    // streaks from.
+    let mut before_streaks = sqlx::migrate!("../../migrations/postgres");
+    before_streaks.migrations = before_streaks
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 16)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    before_streaks.run(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE cruise_accounts SET last_login_error = 'status 403: <HTML><HEAD>' WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO cruise_accounts (user_id, cruise_line, login, password_ct, password_nonce, last_login_error) \
+         VALUES ($1, 'princess', 'p', '\\x6374', '\\x6e6f6e', $2)",
+    )
+    .bind(user_id)
+    .bind("Signed in to Princess, but couldn't open a booking — multi-booking accounts aren't supported yet.")
+    .execute(&pool)
+    .await
+    .unwrap();
+
     full.run(&pool).await.unwrap();
+
+    let streaks: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT cruise_line, login_failures_in_row FROM cruise_accounts WHERE user_id = $1 ORDER BY cruise_line",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        streaks,
+        [("princess".to_string(), 0), ("rcg".to_string(), 1)],
+        "an account whose last sign-in failed starts at 1; no booking isn't a failure"
+    );
 
     let (line, login, ct): (String, String, Vec<u8>) = sqlx::query_as(
         "SELECT cruise_line, login, password_ct FROM cruise_accounts WHERE user_id = $1",

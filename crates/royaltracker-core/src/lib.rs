@@ -3,6 +3,7 @@ pub mod bookings;
 pub mod catalog;
 pub mod diff;
 pub mod jitter;
+pub mod login;
 pub mod princess;
 pub mod public_sweep;
 pub mod scrape;
@@ -13,6 +14,7 @@ pub use bookings::{discover_account, discover_with_clients, AccountDiscovery};
 pub use catalog::{refresh_catalog_for_booking, refresh_princess_catalog};
 pub use diff::detect_diff;
 pub use jitter::{jittered_delay, sleep_with_jitter};
+pub use login::{login_failure_kind, LoginFailureKind};
 pub use princess::{
     booking_from_context, discover_princess, merge_products, princess_fetch_outcome,
     PrincessExtrasCache, PrincessPriceCache, PRINCESS_NO_BOOKING_MSG,

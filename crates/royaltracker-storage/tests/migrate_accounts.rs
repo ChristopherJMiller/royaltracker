@@ -1,6 +1,7 @@
 //! Migrations 0012-0013: legacy users become `rcg` cruise accounts, the
 //! users/bookings/sailings rebuild keeps child data, and Princess combo
-//! voyages can share ship + date. Assertions use raw SQL on a second pool so
+//! voyages can share ship + date. 0017: accounts whose last sign-in failed
+//! start their failure streak at 1. Assertions use raw SQL on a second pool so
 //! they don't depend on repo methods.
 #![cfg(feature = "sqlite")]
 
@@ -31,13 +32,18 @@ async fn open(path: &std::path::Path) -> SqlitePool {
 
 /// Migrate a fresh temp DB up to 0011 and return its path.
 async fn legacy_db() -> (std::path::PathBuf, SqlitePool) {
+    db_at(11).await
+}
+
+/// Migrate a fresh temp DB up to `version` and return its path.
+async fn db_at(version: i64) -> (std::path::PathBuf, SqlitePool) {
     let path = temp_db_path();
     let pool = open(&path).await;
     let mut m = sqlx::migrate!("../../migrations/sqlite");
     m.migrations = m
         .migrations
         .iter()
-        .filter(|mg| mg.version <= 11)
+        .filter(|mg| mg.version <= version)
         .cloned()
         .collect::<Vec<_>>()
         .into();
@@ -172,5 +178,68 @@ async fn princess_combo_voyages_share_ship_and_date() {
         "duplicate voyage must violate unique key"
     );
     pool.close().await;
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn failing_accounts_start_their_streak_at_one() {
+    let (path, pool) = db_at(16).await;
+    let mut users = Vec::new();
+    for chat in [1, 2] {
+        let id: i64 =
+            sqlx::query_scalar("INSERT INTO users (telegram_chat_id) VALUES (?) RETURNING id")
+                .bind(chat)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        users.push(id);
+    }
+    let no_booking = "Signed in to Princess, but couldn't open a booking — multi-booking accounts aren't supported yet.";
+    let accounts = [
+        (
+            users[0],
+            "rcg",
+            Some("royal: login: status 401: {}; celebrity: login: status 401: {}"),
+        ),
+        (users[0], "princess", Some(no_booking)),
+        (
+            users[1],
+            "princess",
+            Some("status 403: <HTML><HEAD>\n<TITLE>Access Denied</TITLE>"),
+        ),
+        (users[1], "rcg", None),
+    ];
+    for (user_id, line, error) in accounts {
+        sqlx::query(
+            "INSERT INTO cruise_accounts (user_id, cruise_line, login, password_ct, password_nonce, last_login_error) \
+             VALUES (?, ?, 'login', x'6374', x'6e6f6e', ?)",
+        )
+        .bind(user_id)
+        .bind(line)
+        .bind(error)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+
+    let repo = connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    repo.migrate().await.unwrap();
+    let streaks = |user_id: i64| {
+        let repo = &repo;
+        async move {
+            repo.list_cruise_accounts(user_id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|a| (a.line.as_str(), a.login_failures_in_row))
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(streaks(users[0]).await, [("princess", 0), ("rcg", 1)]);
+    assert_eq!(streaks(users[1]).await, [("princess", 1), ("rcg", 0)]);
+    drop(repo);
     let _ = std::fs::remove_file(&path);
 }

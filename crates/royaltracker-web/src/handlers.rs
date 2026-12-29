@@ -1013,6 +1013,7 @@ mod tests {
             active: true,
             last_login_at: None,
             last_login_error: None,
+            login_failures_in_row: 0,
         }
     }
 

@@ -454,8 +454,9 @@ async fn link_account(
 
     let outcome = test_login(app, line, &login, &password).await;
     let err_text = outcome.as_ref().err().map(|e| e.to_string());
+    let failed = royaltracker_core::login_failure_kind(err_text.as_deref()).is_some();
     app.repo
-        .record_login_outcome(account_id, err_text.as_deref())
+        .record_login_outcome(account_id, err_text.as_deref(), failed)
         .await
         .ok();
     match outcome {
@@ -599,8 +600,9 @@ async fn handle_test(
     for a in &accounts {
         let outcome = test_account(app, a).await;
         let err_text = outcome.as_ref().err().map(|e| e.to_string());
+        let failed = royaltracker_core::login_failure_kind(err_text.as_deref()).is_some();
         app.repo
-            .record_login_outcome(a.id, err_text.as_deref())
+            .record_login_outcome(a.id, err_text.as_deref(), failed)
             .await
             .ok();
         match outcome {

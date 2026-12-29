@@ -54,16 +54,22 @@ fn booking(id: &str, brand: Brand, voyage: Option<&str>, currency: Option<&str>)
 }
 
 #[tokio::test]
-async fn upsert_account_replaces_creds_and_clears_error() {
+async fn upsert_account_replaces_creds_and_clears_error_and_streak() {
     let r = repo().await;
     let uid = user(&r, 1).await;
     let id1 = r
         .upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"ct1"))
         .await
         .unwrap();
-    r.record_login_outcome(id1, Some("bad")).await.unwrap();
+    assert_eq!(
+        r.record_login_outcome(id1, Some("bad"), true)
+            .await
+            .unwrap(),
+        1
+    );
     let mid = r.list_cruise_accounts(uid).await.unwrap();
     assert_eq!(mid[0].last_login_error.as_deref(), Some("bad"));
+    assert_eq!(mid[0].login_failures_in_row, 1);
     assert!(mid[0].last_login_at.is_some());
 
     let id2 = r
@@ -76,6 +82,7 @@ async fn upsert_account_replaces_creds_and_clears_error() {
     assert_eq!(accts[0].login, "b@x.com");
     assert_eq!(accts[0].password_ct, b"ct2".to_vec());
     assert_eq!(accts[0].last_login_error, None);
+    assert_eq!(accts[0].login_failures_in_row, 0);
     assert!(accts[0].active);
 }
 

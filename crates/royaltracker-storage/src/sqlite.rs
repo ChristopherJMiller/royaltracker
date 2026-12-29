@@ -69,10 +69,11 @@ fn row_to_account_sqlite(r: &sqlx::sqlite::SqliteRow) -> Result<CruiseAccount, S
         active: active_i != 0,
         last_login_at: last_s.as_deref().map(parse_ts_sqlite).transpose()?,
         last_login_error: r.try_get("last_login_error")?,
+        login_failures_in_row: r.try_get("login_failures_in_row")?,
     })
 }
 
-const ACCOUNT_COLS: &str = "a.id, a.user_id, a.cruise_line, a.login, a.password_ct, a.password_nonce, a.active, a.last_login_at, a.last_login_error";
+const ACCOUNT_COLS: &str = "a.id, a.user_id, a.cruise_line, a.login, a.password_ct, a.password_nonce, a.active, a.last_login_at, a.last_login_error, a.login_failures_in_row";
 
 /// SQL literal list of a line's brands, e.g. `'royal','celebrity'`. The values
 /// are compile-time constants from `Brand::as_str`, never user input.
@@ -198,6 +199,7 @@ impl PriceRepo for SqliteRepo {
                 password_nonce = excluded.password_nonce,
                 active = 1,
                 last_login_error = NULL,
+                login_failures_in_row = 0,
                 updated_at = datetime('now')
             RETURNING id
             "#,
@@ -279,16 +281,22 @@ impl PriceRepo for SqliteRepo {
         &self,
         account_id: i64,
         error: Option<&str>,
-    ) -> Result<(), StorageError> {
-        sqlx::query(
-            "UPDATE cruise_accounts SET last_login_at = ?1, last_login_error = ?2, updated_at = datetime('now') WHERE id = ?3",
+        failed: bool,
+    ) -> Result<i32, StorageError> {
+        let streak: Option<i32> = sqlx::query_scalar(
+            r#"UPDATE cruise_accounts SET last_login_at = ?1, last_login_error = ?2,
+                   login_failures_in_row = CASE WHEN ?3 THEN login_failures_in_row + 1 ELSE 0 END,
+                   updated_at = datetime('now')
+               WHERE id = ?4
+               RETURNING login_failures_in_row"#,
         )
         .bind(Utc::now().to_rfc3339())
         .bind(error)
+        .bind(failed)
         .bind(account_id)
-        .execute(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
-        Ok(())
+        Ok(streak.unwrap_or(0))
     }
 
     async fn upsert_booking(&self, b: &Booking) -> Result<(), StorageError> {

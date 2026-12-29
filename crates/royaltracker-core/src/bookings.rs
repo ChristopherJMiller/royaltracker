@@ -1,4 +1,5 @@
 use crate::booked::OrderTarget;
+use crate::login::login_failure_kind;
 use crate::princess::{discover_princess, PRINCESS_NO_BOOKING_MSG};
 use chrono::NaiveDate;
 use royaltracker_api::{AssignedRoom, CruiseClient, CruiseClientConfig};
@@ -73,8 +74,9 @@ pub async fn discover_account(
         Ok(d) => login_outcome(&d.report),
         Err(e) => Some(e.to_string()),
     };
+    let failed = login_failure_kind(outcome.as_deref()).is_some();
     if let Err(e) = repo
-        .record_login_outcome(account.id, outcome.as_deref())
+        .record_login_outcome(account.id, outcome.as_deref(), failed)
         .await
     {
         warn!(account = account.id, error = %e, "record_login_outcome failed");

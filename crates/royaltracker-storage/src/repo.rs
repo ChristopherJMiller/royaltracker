@@ -78,7 +78,7 @@ pub trait PriceRepo: Send + Sync + 'static {
 
     // --- cruise accounts ---
     /// On conflict `(user_id, line)`: replaces login + credentials, sets
-    /// `active`, clears `last_login_error`.
+    /// `active`, clears `last_login_error` and `login_failures_in_row`.
     async fn upsert_cruise_account(&self, a: &NewCruiseAccount<'_>) -> Result<i64, StorageError>;
     async fn list_cruise_accounts(&self, user_id: i64) -> Result<Vec<CruiseAccount>, StorageError>;
     /// Active accounts whose user is also active.
@@ -90,11 +90,17 @@ pub trait PriceRepo: Send + Sync + 'static {
         user_id: i64,
         line: CruiseLine,
     ) -> Result<bool, StorageError>;
+    /// Records a sign-in attempt: `error` is `None` when it worked. A
+    /// `failed` attempt adds one to `login_failures_in_row`; any other resets
+    /// it to 0 (an `error` can still be noted, e.g. signed in but no
+    /// booking). Returns `login_failures_in_row` after the update, 0 if the
+    /// account is gone.
     async fn record_login_outcome(
         &self,
         account_id: i64,
         error: Option<&str>,
-    ) -> Result<(), StorageError>;
+        failed: bool,
+    ) -> Result<i32, StorageError>;
 
     /// Errors with `CrossLineConflict` if the reservation exists under the other
     /// cruise line. Also upserts + links the booking's sailing.

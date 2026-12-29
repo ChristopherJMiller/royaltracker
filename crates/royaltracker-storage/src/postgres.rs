@@ -87,10 +87,11 @@ fn row_to_account_pg(r: &PgRow) -> Result<CruiseAccount, StorageError> {
         active: r.try_get("active")?,
         last_login_at: r.try_get("last_login_at")?,
         last_login_error: r.try_get("last_login_error")?,
+        login_failures_in_row: r.try_get("login_failures_in_row")?,
     })
 }
 
-const ACCOUNT_COLS: &str = "a.id, a.user_id, a.cruise_line, a.login, a.password_ct, a.password_nonce, a.active, a.last_login_at, a.last_login_error";
+const ACCOUNT_COLS: &str = "a.id, a.user_id, a.cruise_line, a.login, a.password_ct, a.password_nonce, a.active, a.last_login_at, a.last_login_error, a.login_failures_in_row";
 
 /// Brand names of a cruise line, for `brand::text = ANY($n)` guards.
 fn brand_names(line: CruiseLine) -> Vec<String> {
@@ -192,6 +193,7 @@ impl PriceRepo for PostgresRepo {
                 password_nonce = EXCLUDED.password_nonce,
                 active = TRUE,
                 last_login_error = NULL,
+                login_failures_in_row = 0,
                 updated_at = now()
             RETURNING id
             "#,
@@ -272,15 +274,21 @@ impl PriceRepo for PostgresRepo {
         &self,
         account_id: i64,
         error: Option<&str>,
-    ) -> Result<(), StorageError> {
-        sqlx::query(
-            "UPDATE cruise_accounts SET last_login_at = now(), last_login_error = $1, updated_at = now() WHERE id = $2",
+        failed: bool,
+    ) -> Result<i32, StorageError> {
+        let streak: Option<i32> = sqlx::query_scalar(
+            r#"UPDATE cruise_accounts SET last_login_at = now(), last_login_error = $1,
+                   login_failures_in_row = CASE WHEN $2 THEN login_failures_in_row + 1 ELSE 0 END,
+                   updated_at = now()
+               WHERE id = $3
+               RETURNING login_failures_in_row"#,
         )
         .bind(error)
+        .bind(failed)
         .bind(account_id)
-        .execute(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
-        Ok(())
+        Ok(streak.unwrap_or(0))
     }
 
     async fn upsert_booking(&self, b: &Booking) -> Result<(), StorageError> {

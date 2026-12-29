@@ -165,6 +165,9 @@ pub struct CruiseAccount {
     pub active: bool,
     pub last_login_at: Option<DateTime<Utc>>,
     pub last_login_error: Option<String>,
+    /// Failed sign-ins in a row, wherever attempted; 0 after one that
+    /// worked (including "signed in but no booking").
+    pub login_failures_in_row: i32,
 }
 
 // Manual Debug so an account is never able to leak its encrypted password
@@ -181,6 +184,7 @@ impl std::fmt::Debug for CruiseAccount {
             .field("active", &self.active)
             .field("last_login_at", &self.last_login_at)
             .field("last_login_error", &self.last_login_error)
+            .field("login_failures_in_row", &self.login_failures_in_row)
             .finish()
     }
 }
@@ -953,6 +957,7 @@ mod tests {
             active: true,
             last_login_at: None,
             last_login_error: None,
+            login_failures_in_row: 0,
         };
         let s = format!("{a:?}");
         assert!(s.contains("<redacted>"));
