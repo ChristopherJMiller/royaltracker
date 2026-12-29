@@ -1,8 +1,8 @@
 use crate::booked::OrderTarget;
-use crate::login::login_failure_kind;
+use crate::login::{login_failure_kind, LoginFailureKind};
 use crate::princess::{discover_princess, PRINCESS_NO_BOOKING_MSG};
 use chrono::NaiveDate;
-use royaltracker_api::{AssignedRoom, CruiseClient, CruiseClientConfig};
+use royaltracker_api::{ApiError, AssignedRoom, CruiseClient, CruiseClientConfig};
 use royaltracker_notify::{Notifier, NotifyTarget, TextAlert};
 use royaltracker_storage::{PriceRepo, StorageError};
 use royaltracker_types::{Booking, Brand, CruiseAccount, CruiseLine, User};
@@ -34,6 +34,17 @@ pub(crate) fn login_outcome(report: &DiscoveryReport) -> Option<String> {
     }
 }
 
+/// How an account's sign-in went, as discovery recorded it on the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRecord {
+    /// What was stored as `last_login_error`; `None` when sign-in worked.
+    pub error: Option<String>,
+    /// Set when this was a failed sign-in ("signed in but no booking" isn't).
+    pub failure: Option<LoginFailureKind>,
+    /// `login_failures_in_row` after this attempt: 0 unless `failure` is set.
+    pub failures_in_row: i32,
+}
+
 /// Discover one cruise account's bookings, persist them, and record the login
 /// outcome on the account.
 pub async fn discover_account(
@@ -44,6 +55,25 @@ pub async fn discover_account(
     password: &str,
     notifier: Option<&dyn Notifier>,
 ) -> anyhow::Result<AccountDiscovery> {
+    discover_and_record_login(repo, rcg_basic_auth_b64, user, account, password, notifier)
+        .await
+        .0
+}
+
+/// [`discover_account`], also returning how the sign-in went as recorded on
+/// the account (`None` when recording it failed).
+///
+/// A Princess sign-in that fails is an `Err` carrying the API error. An RCG
+/// one is an `Ok` whose report has no successful brand login: its per-brand
+/// errors are joined into the recorded outcome and classified from there.
+pub async fn discover_and_record_login(
+    repo: &dyn PriceRepo,
+    rcg_basic_auth_b64: &str,
+    user: &User,
+    account: &CruiseAccount,
+    password: &str,
+    notifier: Option<&dyn Notifier>,
+) -> (anyhow::Result<AccountDiscovery>, Option<LoginRecord>) {
     let result: anyhow::Result<AccountDiscovery> = match account.line {
         CruiseLine::Rcg => discover_with_clients(
             account.id,
@@ -70,18 +100,32 @@ pub async fn discover_account(
                 })
         }
     };
-    let outcome = match &result {
+    let error = match &result {
         Ok(d) => login_outcome(&d.report),
         Err(e) => Some(e.to_string()),
     };
-    let failed = login_failure_kind(outcome.as_deref()).is_some();
-    if let Err(e) = repo
-        .record_login_outcome(account.id, outcome.as_deref(), failed)
+    let failure = match &result {
+        Err(e) => Some(e.downcast_ref::<ApiError>().map_or_else(
+            || LoginFailureKind::from_error_text(&e.to_string()),
+            ApiError::login_failure_kind,
+        )),
+        Ok(_) => login_failure_kind(error.as_deref()),
+    };
+    let login = match repo
+        .record_login_outcome(account.id, error.as_deref(), failure.is_some())
         .await
     {
-        warn!(account = account.id, error = %e, "record_login_outcome failed");
-    }
-    result
+        Ok(failures_in_row) => Some(LoginRecord {
+            error,
+            failure,
+            failures_in_row,
+        }),
+        Err(e) => {
+            warn!(account = account.id, error = %e, "record_login_outcome failed");
+            None
+        }
+    };
+    (result, login)
 }
 
 /// Discover all bookings across both RCG brands and persist them, returning

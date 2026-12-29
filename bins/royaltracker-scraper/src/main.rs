@@ -4,10 +4,10 @@ use royaltracker_api::{
     CruiseClient, PacingConfig, PublicClient, PublicClientConfig, DEFAULT_USER_AGENT,
 };
 use royaltracker_config::{Config, PacingSettings};
-use royaltracker_core::princess::PRINCESS_NO_BOOKING_MSG;
 use royaltracker_core::{
-    apply_order_reads, discover_account, read_account_orders, run_public_sweep, run_scrape_cycle,
-    sleep_with_jitter, unread_bookings, AccountDiscovery, PublicSweepConfig,
+    apply_order_reads, discover_account, discover_and_record_login, read_account_orders,
+    run_public_sweep, run_scrape_cycle, sleep_with_jitter, unread_bookings, AccountDiscovery,
+    LoginFailureKind, LoginRecord, PublicSweepConfig,
 };
 use royaltracker_crypto::Cipher;
 use royaltracker_notify::{Dispatcher, Notifier, WebPushChannel};
@@ -140,9 +140,10 @@ async fn main() -> Result<()> {
         } else {
             Vec::new()
         };
-        match discover_for_account(&repo, &cipher, &dispatcher, &cfg.rcg_basic_auth_b64, active)
-            .await
-        {
+        let (discovery, login) =
+            discover_for_account(&repo, &cipher, &dispatcher, &cfg.rcg_basic_auth_b64, active)
+                .await;
+        match discovery {
             Ok(d) => {
                 order_reads
                     .extend(read_account_orders(&d.rcg_clients, &d.order_targets, order_gap).await);
@@ -154,27 +155,31 @@ async fn main() -> Result<()> {
             Err(e) => {
                 order_reads.extend(unread_bookings(&user_bookings, &[], today));
                 warn!(account = active.account.id, error = %e, "account discovery failed");
-                // `active` was read before this run recorded its outcome, so
-                // its `last_login_error` is the previous run's.
-                let notice = login_failure_notice(
-                    active.account.line,
-                    active.account.last_login_error.as_deref(),
-                    &e.to_string(),
-                );
-                match notice {
-                    Some(text) => {
-                        let _ = royaltracker_telegram::send_text(
-                            &bot,
-                            active.user.telegram_chat_id,
-                            text,
-                        )
-                        .await;
+            }
+        }
+        // A failed RCG sign-in is an Ok discovery with no brand logged in, so
+        // this goes by the recorded outcome, not by Ok/Err.
+        if let Some(LoginRecord {
+            failure: Some(kind),
+            failures_in_row,
+            ..
+        }) = login
+        {
+            match login_failure_notice(active.account.line, kind, failures_in_row) {
+                Some(text) => {
+                    if let Err(e) =
+                        royaltracker_telegram::send_text(&bot, active.user.telegram_chat_id, text)
+                            .await
+                    {
+                        warn!(account = active.account.id, error = %e, "sign-in notice failed");
                     }
-                    None => info!(
-                        account = active.account.id,
-                        "first failed sign-in in a row; not telling the user yet"
-                    ),
                 }
+                None => info!(
+                    account = active.account.id,
+                    kind = %kind,
+                    failures_in_row,
+                    "failed sign-in; not telling the user (first in a row, or already told)"
+                ),
             }
         }
     }
@@ -253,20 +258,23 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// Discover one account, and how its sign-in went as recorded on it (`None`
+/// when it never got as far as signing in, or recording failed).
 async fn discover_for_account(
     repo: &DefaultRepo,
     cipher: &Cipher,
     notifier: &dyn Notifier,
     basic_auth_b64: &str,
     active: &ActiveAccount,
-) -> anyhow::Result<AccountDiscovery> {
-    let password_bytes =
-        cipher.decrypt(&active.account.password_nonce, &active.account.password_ct)?;
-    let password = String::from_utf8(password_bytes)?;
+) -> (anyhow::Result<AccountDiscovery>, Option<LoginRecord>) {
+    let password = match decrypt_password(cipher, active) {
+        Ok(p) => p,
+        Err(e) => return (Err(e), None),
+    };
 
     // Pass the notifier so cabin assignments/reassignments detected during
     // discovery are pushed to the reservation's subscribers.
-    let d = discover_account(
+    let (d, login) = discover_and_record_login(
         repo as &dyn PriceRepo,
         basic_auth_b64,
         &active.user,
@@ -274,17 +282,24 @@ async fn discover_for_account(
         &password,
         Some(notifier),
     )
-    .await?;
+    .await;
 
-    info!(
-        account = active.account.id,
-        persisted = d.report.persisted,
-        logins_ok = d.report.logins_ok,
-        brands_authenticated = d.rcg_clients.len(),
-        "bookings discovered+persisted"
-    );
+    if let Ok(d) = &d {
+        info!(
+            account = active.account.id,
+            persisted = d.report.persisted,
+            logins_ok = d.report.logins_ok,
+            brands_authenticated = d.rcg_clients.len(),
+            "bookings discovered+persisted"
+        );
+    }
 
-    Ok(d)
+    (d, login)
+}
+
+fn decrypt_password(cipher: &Cipher, active: &ActiveAccount) -> anyhow::Result<String> {
+    let bytes = cipher.decrypt(&active.account.password_nonce, &active.account.password_ct)?;
+    Ok(String::from_utf8(bytes)?)
 }
 
 /// One-off recon (`ROYALTRACKER_DUMP_ORDERS=1`): print each upcoming RCG
@@ -383,87 +398,166 @@ async fn dump_orders(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-/// The Telegram text for an account whose sign-in failed this run, or `None`
-/// to stay quiet. `previous_error` is the account's `last_login_error` as it
-/// stood before this run.
+/// The Telegram text for an account whose sign-in failed `kind`-wise, or
+/// `None` to stay quiet. `failures_in_row` counts this failure. Never carries
+/// the error itself: no status codes, bodies or HTML reach a user.
 ///
-/// One failure is often the cruise line's own blip: Princess refused both
-/// accounts once on 2026-12-12 and took them four hours later. So the user
-/// hears about it only when the previous run failed too, and daily after that
-/// until it works again.
+/// One failure is often the cruise line's own blip (Princess refused both
+/// accounts once on 2026-12-12 and took them four hours later), so the first
+/// in a row is quiet. A refusal, which a changed password would explain, is
+/// repeated daily while it lasts, as is a failure we can't place. A block or
+/// an outage, which the user can't do anything about, is told once per
+/// streak, on its second failure.
 fn login_failure_notice(
     line: CruiseLine,
-    previous_error: Option<&str>,
-    error: &str,
+    kind: LoginFailureKind,
+    failures_in_row: i32,
 ) -> Option<String> {
-    const ERROR_MAX: usize = 120;
-    // Signed in but found no booking: not a failed sign-in.
-    let failed_before = previous_error.is_some_and(|e| e != PRINCESS_NO_BOOKING_MSG);
-    if !failed_before {
+    use LoginFailureKind::*;
+    let tell = match kind {
+        Rejected | Other => failures_in_row >= 2,
+        Blocked | Unavailable => failures_in_row == 2,
+    };
+    if !tell {
         return None;
     }
-    let error = match error.char_indices().nth(ERROR_MAX) {
-        Some((cut, _)) => format!("{}…", &error[..cut]),
-        None => error.to_string(),
+    let label = line.label();
+    let times = match failures_in_row {
+        2 => "twice".to_string(),
+        n => format!("{n} times"),
     };
-    // Princess prices come from the guest client, not the account. RCG
-    // pricing can need it, and fails the Job (and pages) when it does.
-    let prices = match line {
-        CruiseLine::Princess => " Price checks carry on as usual.",
-        CruiseLine::Rcg => "",
+    // Princess prices come from the guest client, not the account, so a
+    // refused sign-in doesn't touch them. Not said for a block or an outage,
+    // which can hit the guest client's calls too, nor for RCG, whose pricing
+    // can need the account (and fails the Job when it does).
+    let bookings = match (line, kind) {
+        (CruiseLine::Princess, Rejected | Other) => {
+            "New or changed bookings on it won't show up until sign-in works, but price checks \
+             carry on as usual."
+        }
+        _ => "New or changed bookings on it won't show up until sign-in works.",
     };
-    Some(format!(
-        "⚠️ Couldn't sign in to your {} account on the last two daily checks ({error}).{prices} \
-         New or changed bookings on it won't show up until sign-in works. If you changed the \
-         password, re-link the account in the Mini App.",
-        line.label()
-    ))
+    const RELINK: &str = "If you changed the password, re-link the account in the Mini App.";
+    Some(match kind {
+        Rejected => format!(
+            "⚠️ {label} turned down the saved sign-in for your account {times} in a row. \
+             {bookings} {RELINK}"
+        ),
+        Blocked => format!(
+            "⚠️ The {label} website blocked the tracker from signing in to your account. \
+             {bookings} It's not your password, and there's nothing you need to do: it's being \
+             looked at."
+        ),
+        Unavailable => format!(
+            "⚠️ The tracker couldn't reach the {label} website to sign in to your account. \
+             {bookings} There's nothing you need to do."
+        ),
+        Other => format!(
+            "⚠️ Couldn't sign in to your {label} account {times} in a row. {bookings} {RELINK}"
+        ),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use LoginFailureKind::*;
 
-    const ERR: &str = r#"status 401: {"status":401,"error":"Unauthorized"}"#;
+    const KINDS: [LoginFailureKind; 4] = [Rejected, Blocked, Unavailable, Other];
+    const LINES: [CruiseLine; 2] = [CruiseLine::Princess, CruiseLine::Rcg];
 
-    #[test]
-    fn first_failure_stays_quiet() {
-        assert_eq!(login_failure_notice(CruiseLine::Princess, None, ERR), None);
-        assert_eq!(login_failure_notice(CruiseLine::Rcg, None, ERR), None);
+    fn notice(kind: LoginFailureKind, failures_in_row: i32) -> Option<String> {
+        login_failure_notice(CruiseLine::Princess, kind, failures_in_row)
     }
 
     #[test]
-    fn no_booking_last_time_is_not_a_failure() {
-        let prev = Some(PRINCESS_NO_BOOKING_MSG);
-        assert_eq!(login_failure_notice(CruiseLine::Princess, prev, ERR), None);
+    fn first_failure_in_a_row_stays_quiet() {
+        for line in LINES {
+            for kind in KINDS {
+                assert_eq!(login_failure_notice(line, kind, 1), None, "{kind}");
+                assert_eq!(login_failure_notice(line, kind, 0), None, "{kind}");
+            }
+        }
     }
 
     #[test]
-    fn second_failure_in_a_row_tells_the_user() {
-        let msg =
-            login_failure_notice(CruiseLine::Princess, Some("status 401"), ERR).expect("notice");
-        assert!(msg.contains("Princess"), "{msg}");
-        assert!(msg.contains("last two daily checks"), "{msg}");
-        assert!(msg.contains("401"), "{msg}");
-        assert!(!msg.contains("price check failed"), "{msg}");
+    fn refusals_and_unplaced_failures_repeat_daily() {
+        for kind in [Rejected, Other] {
+            for n in [2, 3, 10] {
+                assert!(notice(kind, n).is_some(), "{kind} at {n}");
+            }
+        }
+        assert!(notice(Rejected, 3).unwrap().contains(" 3 times in a row."));
     }
 
     #[test]
-    fn princess_notice_says_prices_still_checked_but_rcg_does_not() {
-        // Princess prices come from the guest client, so they don't need the
-        // account; RCG pricing can need it.
-        let p = login_failure_notice(CruiseLine::Princess, Some("x"), ERR).unwrap();
-        let r = login_failure_notice(CruiseLine::Rcg, Some("x"), ERR).unwrap();
-        assert!(p.contains("Price checks carry on as usual"), "{p}");
-        assert!(!r.contains("Price checks carry on"), "{r}");
-        assert!(r.contains("Royal Caribbean & Celebrity"), "{r}");
+    fn blocks_and_outages_are_told_once_per_streak() {
+        for kind in [Blocked, Unavailable] {
+            assert!(notice(kind, 2).is_some(), "{kind}");
+            for n in [3, 4, 30] {
+                assert_eq!(notice(kind, n), None, "{kind} at {n}");
+            }
+        }
     }
 
     #[test]
-    fn long_errors_are_shortened() {
-        let long = "x".repeat(500);
-        let msg = login_failure_notice(CruiseLine::Princess, Some("x"), &long).unwrap();
-        assert!(msg.len() < 400, "{} chars: {msg}", msg.len());
-        assert!(msg.contains('…'), "{msg}");
+    fn each_kind_says_what_happened() {
+        assert_eq!(
+            notice(Rejected, 2).unwrap(),
+            "⚠️ Princess turned down the saved sign-in for your account twice in a row. New or \
+             changed bookings on it won't show up until sign-in works, but price checks carry on \
+             as usual. If you changed the password, re-link the account in the Mini App."
+        );
+        assert_eq!(
+            notice(Blocked, 2).unwrap(),
+            "⚠️ The Princess website blocked the tracker from signing in to your account. New or \
+             changed bookings on it won't show up until sign-in works. It's not your password, \
+             and there's nothing you need to do: it's being looked at."
+        );
+        assert_eq!(
+            notice(Unavailable, 2).unwrap(),
+            "⚠️ The tracker couldn't reach the Princess website to sign in to your account. New \
+             or changed bookings on it won't show up until sign-in works. There's nothing you \
+             need to do."
+        );
+        assert_eq!(
+            notice(Other, 2).unwrap(),
+            "⚠️ Couldn't sign in to your Princess account twice in a row. New or changed bookings \
+             on it won't show up until sign-in works, but price checks carry on as usual. If you \
+             changed the password, re-link the account in the Mini App."
+        );
+        assert_eq!(
+            login_failure_notice(CruiseLine::Rcg, Blocked, 2).unwrap(),
+            "⚠️ The Royal Caribbean & Celebrity website blocked the tracker from signing in to \
+             your account. New or changed bookings on it won't show up until sign-in works. It's \
+             not your password, and there's nothing you need to do: it's being looked at."
+        );
+    }
+
+    #[test]
+    fn only_a_refusal_or_other_failure_points_at_the_password() {
+        for line in LINES {
+            for kind in KINDS {
+                let msg = login_failure_notice(line, kind, 2).unwrap();
+                let relink = msg.contains("re-link");
+                assert_eq!(relink, matches!(kind, Rejected | Other), "{msg}");
+                assert!(msg.contains("won't show up until sign-in works"), "{msg}");
+                // Nothing technical reaches a user.
+                for raw in ["status", "<", "403", "HTML", "ref "] {
+                    assert!(!msg.contains(raw), "{raw:?} in {msg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_princess_refusals_say_prices_carry_on() {
+        for line in LINES {
+            for kind in KINDS {
+                let msg = login_failure_notice(line, kind, 2).unwrap();
+                let prices = line == CruiseLine::Princess && matches!(kind, Rejected | Other);
+                assert_eq!(msg.contains("price checks carry on"), prices, "{msg}");
+            }
+        }
     }
 }
