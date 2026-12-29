@@ -181,10 +181,7 @@ impl CruiseClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(ApiError::Status {
-                status: status.as_u16(),
-                body,
-            });
+            return Err(ApiError::status(status.as_u16(), &body));
         }
 
         let token: OAuthTokenResponse = resp.json().await?;
@@ -252,11 +249,9 @@ impl CruiseClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            tracing::warn!(brand = ?brand, status = %status, body = %body, "list_bookings_for: non-success");
-            return Err(ApiError::Status {
-                status: status.as_u16(),
-                body,
-            });
+            let e = ApiError::status(status.as_u16(), &body);
+            tracing::warn!(brand = ?brand, error = %e, "list_bookings_for: non-success");
+            return Err(e);
         }
 
         let body_text = resp.text().await?;
@@ -369,10 +364,7 @@ impl CruiseClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(ApiError::Status {
-                status: status.as_u16(),
-                body,
-            });
+            return Err(ApiError::status(status.as_u16(), &body));
         }
 
         let raw: serde_json::Value = resp.json().await?;
@@ -390,10 +382,7 @@ impl CruiseClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(ApiError::Status {
-                status: status.as_u16(),
-                body,
-            });
+            return Err(ApiError::status(status.as_u16(), &body));
         }
         Ok(resp.json().await?)
     }

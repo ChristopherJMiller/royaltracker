@@ -19,7 +19,6 @@ const MANAGE_BOOKING_URL: &str = "https://book.princess.com/manage-booking/index
 const MAX_REDIRECTS: usize = 5;
 const KEEP_ALIVE_URL: &str = "https://book.princess.com/manage-booking/json/sfccKeepAlive.page";
 const SUMMARY_URL: &str = "https://gw.api.princess.com/pcl-web/internal/cpmf/v1.0/booking/summary";
-const ERROR_BODY_MAX: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrincessBookingContext {
@@ -163,49 +162,11 @@ pub fn parse_keep_alive(v: &serde_json::Value) -> Option<PrincessBookingContext>
 }
 
 /// Require a JSON body whose top-level `status` is `"success"`; otherwise
-/// `ApiError::Status` with `http_status` and the body truncated to 200 chars.
+/// [`ApiError::status`] with `http_status`.
 fn require_success(http_status: u16, body: &str) -> Result<serde_json::Value, ApiError> {
     match serde_json::from_str::<serde_json::Value>(body) {
         Ok(v) if v.get("status").and_then(|s| s.as_str()) == Some("success") => Ok(v),
-        _ => Err(ApiError::Status {
-            status: http_status,
-            body: error_snippet(body),
-        }),
-    }
-}
-
-/// Error-message body: at most 200 chars, with any JSON key whose name
-/// contains "token" removed first (e.g. keepalive's `tokenObj.appToken`), so
-/// a session token never reaches stored errors or logs.
-fn error_snippet(body: &str) -> String {
-    let cleaned = match serde_json::from_str::<serde_json::Value>(body) {
-        Ok(mut v) => {
-            if strip_token_keys(&mut v) {
-                v.to_string()
-            } else {
-                body.to_string()
-            }
-        }
-        Err(_) => body.to_string(),
-    };
-    cleaned.chars().take(ERROR_BODY_MAX).collect()
-}
-
-/// Recursively drops keys containing "token" (case-insensitive). Returns
-/// whether anything was removed.
-fn strip_token_keys(v: &mut serde_json::Value) -> bool {
-    match v {
-        serde_json::Value::Object(m) => {
-            let before = m.len();
-            m.retain(|k, _| !k.to_ascii_lowercase().contains("token"));
-            let mut removed = m.len() != before;
-            for x in m.values_mut() {
-                removed |= strip_token_keys(x);
-            }
-            removed
-        }
-        serde_json::Value::Array(a) => a.iter_mut().fold(false, |acc, x| strip_token_keys(x) | acc),
-        _ => false,
+        _ => Err(ApiError::status(http_status, body)),
     }
 }
 
@@ -360,18 +321,15 @@ async fn check_success(resp: wreq::Response) -> Result<serde_json::Value, ApiErr
     require_success(status, &body)
 }
 
-/// Return the body of a 2xx response; otherwise `ApiError::Status` with the
-/// body truncated to 200 chars. Never includes request headers.
+/// Return the body of a 2xx response; otherwise [`ApiError::status`]. Never
+/// includes request headers.
 async fn check_ok(resp: wreq::Response) -> Result<String, ApiError> {
     let status = resp.status();
     let body = resp.text().await?;
     if status.is_success() {
         Ok(body)
     } else {
-        Err(ApiError::Status {
-            status: status.as_u16(),
-            body: error_snippet(&body),
-        })
+        Err(ApiError::status(status.as_u16(), &body))
     }
 }
 
@@ -394,6 +352,7 @@ fn uuid4() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ERROR_BODY_MAX;
 
     #[test]
     fn uuid4_shape() {
@@ -407,16 +366,19 @@ mod tests {
         let v = require_success(200, r#"{"status":"success","data":{}}"#).unwrap();
         assert!(v.get("data").is_some());
 
-        for body in [
-            r#"{"status":"failure","msg":"x"}"#,
-            r#"{"data":{}}"#,
-            "<html>login</html>",
-            "",
+        for (body, kept) in [
+            (
+                r#"{"status":"failure","msg":"x"}"#,
+                r#"{"status":"failure","msg":"x"}"#,
+            ),
+            (r#"{"data":{}}"#, r#"{"data":{}}"#),
+            ("<html>login</html>", "HTML page"),
+            ("", ""),
         ] {
             match require_success(200, body) {
                 Err(ApiError::Status { status, body: b }) => {
                     assert_eq!(status, 200);
-                    assert_eq!(b, body);
+                    assert_eq!(b, kept);
                 }
                 other => panic!("expected Status error for {body:?}, got {other:?}"),
             }
@@ -442,7 +404,8 @@ mod tests {
             }
             other => panic!("expected Status error, got {other:?}"),
         }
-        assert!(!error_snippet(r#"[{"Token":"SECRET"}]"#).contains("SECRET"));
-        assert_eq!(error_snippet("<html>x</html>"), "<html>x</html>");
+        assert!(!ApiError::status(500, r#"[{"Token":"SECRET"}]"#)
+            .to_string()
+            .contains("SECRET"));
     }
 }
