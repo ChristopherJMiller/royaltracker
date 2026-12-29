@@ -3,6 +3,7 @@ mod catalog;
 mod client;
 mod error;
 mod graphql;
+mod login_failure;
 mod orders;
 pub mod princess;
 mod public;
@@ -16,6 +17,7 @@ pub use client::{
 };
 pub use error::ApiError;
 pub use graphql::{parse_money_cents, Category, GraphqlProduct};
+pub use login_failure::LoginFailureKind;
 pub use orders::{parse_order_detail, parse_order_summary, OrderLine, OrderRef};
 pub use public::{
     is_bot_challenge, PacingConfig, PublicClient, PublicClientConfig, PublicFetch, PublicProduct,
