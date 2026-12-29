@@ -291,7 +291,7 @@ pub async fn discover_with_clients(
                             booking.sail_date.format("%b %-d, %Y")
                         );
                         let alert = TextAlert {
-                            title: &headline,
+                            title: headline,
                             body: &text,
                             manage_url: None,
                         };

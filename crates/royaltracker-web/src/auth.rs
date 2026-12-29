@@ -185,7 +185,7 @@ mod tests {
         let bot_token = "1234:abcdef";
         let user = r#"{"id":42,"first_name":"Test"}"#;
         let auth_date = chrono::Utc::now().timestamp().to_string();
-        let mut pairs = vec![
+        let mut pairs = [
             ("auth_date".to_string(), auth_date.clone()),
             ("user".to_string(), user.to_string()),
         ];

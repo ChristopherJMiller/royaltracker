@@ -385,7 +385,7 @@ pub fn cabin_deck_range(brand: Brand, ship_code: &str) -> Option<(u16, u16)> {
             .filter(|(_, _, cabins)| *cabins)
             .map(|(number, _, _)| *number);
         let lo = cabin_decks.next()?;
-        return Some((lo, cabin_decks.last().unwrap_or(lo)));
+        return Some((lo, cabin_decks.next_back().unwrap_or(lo)));
     }
     match ship_code {
         // Oasis class

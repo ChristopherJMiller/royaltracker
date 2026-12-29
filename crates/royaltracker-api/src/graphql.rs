@@ -184,6 +184,7 @@ pub async fn fetch_categories(
     Ok(cats)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn fetch_products_in_category(
     http: &wreq::Client,
     app_key: &str,

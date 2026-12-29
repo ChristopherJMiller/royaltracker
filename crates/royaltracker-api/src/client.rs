@@ -152,7 +152,7 @@ impl CruiseClient {
         self.warm_up().await?;
 
         let host = self.cfg.brand.host();
-        let url = format!("https://{}/auth/oauth2/access_token", host);
+        let url = format!("https://{host}/auth/oauth2/access_token");
 
         let form = [
             ("grant_type", "password"),
@@ -172,8 +172,8 @@ impl CruiseClient {
             .header("User-Agent", &self.cfg.user_agent)
             .header("Accept", "application/json, text/plain, */*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Origin", format!("https://{}", host))
-            .header("Referer", format!("https://{}/account/signin", host))
+            .header("Origin", format!("https://{host}"))
+            .header("Referer", format!("https://{host}/account/signin"))
             .form(&form)
             .send()
             .await?;

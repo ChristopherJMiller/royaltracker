@@ -140,8 +140,9 @@ fn default_public_sweep_window() -> u64 {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    /// Boxed: `figment::Error` is over 200 bytes.
     #[error("figment: {0}")]
-    Figment(#[from] figment::Error),
+    Figment(#[from] Box<figment::Error>),
 }
 
 impl Config {
@@ -149,6 +150,6 @@ impl Config {
         let figment = Figment::new()
             .merge(Toml::file("config.toml"))
             .merge(Env::prefixed("ROYALTRACKER_").split("__"));
-        Ok(figment.extract()?)
+        Ok(figment.extract().map_err(Box::new)?)
     }
 }
