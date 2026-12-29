@@ -1,13 +1,15 @@
 //! Princess account discovery: one login, one booking context, persisted.
 
 use crate::bookings::DiscoveryReport;
-use royaltracker_api::princess::{PrincessAccountClient, PrincessBookingContext, PrincessGuestClient};
+use royaltracker_api::princess::{
+    PrincessAccountClient, PrincessBookingContext, PrincessGuestClient,
+};
 use royaltracker_api::{ApiError, PublicFetch, PublicProduct};
+use royaltracker_storage::{PriceRepo, SailingKey};
+use royaltracker_types::{Booking, Brand, CruiseAccount, User};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use royaltracker_storage::{PriceRepo, SailingKey};
-use royaltracker_types::{Booking, Brand, CruiseAccount, User};
 use tracing::warn;
 
 pub const PRINCESS_NO_BOOKING_MSG: &str =
@@ -54,7 +56,10 @@ pub(crate) async fn persist_context(
     account: &CruiseAccount,
     ctx: Option<PrincessBookingContext>,
 ) -> anyhow::Result<DiscoveryReport> {
-    let mut report = DiscoveryReport { logins_ok: 1, ..Default::default() };
+    let mut report = DiscoveryReport {
+        logins_ok: 1,
+        ..Default::default()
+    };
     let Some(ctx) = ctx else {
         report.errors.push(PRINCESS_NO_BOOKING_MSG.to_string());
         return Ok(report);
@@ -76,7 +81,10 @@ pub(crate) async fn persist_context(
         report.errors.push(format!("upsert: {e}"));
         return Ok(report);
     }
-    if let Err(e) = repo.subscribe_user_to_booking(&booking.reservation_id, user.id).await {
+    if let Err(e) = repo
+        .subscribe_user_to_booking(&booking.reservation_id, user.id)
+        .await
+    {
         warn!(error = %e, "princess subscribe_user_to_booking failed");
         report.errors.push(format!("subscribe: {e}"));
         return Ok(report);
@@ -84,7 +92,6 @@ pub(crate) async fn persist_context(
     report.persisted = 1;
     Ok(report)
 }
-
 
 /// Merge excursions and extras into one map keyed by product code. Excursions
 /// win on a (theoretical) code collision.
@@ -127,7 +134,10 @@ impl PrincessPriceCache {
                 || client.fetch_extras(currency),
             )
             .await;
-        r.ok_or_else(|| ApiError::Status { status: 502, body: format!("Princess fetch failed for {voyage_code}/{currency}") })
+        r.ok_or_else(|| ApiError::Status {
+            status: 502,
+            body: format!("Princess fetch failed for {voyage_code}/{currency}"),
+        })
     }
 
     /// Network-free core: fetch closures run at most once per key. `None` when
@@ -172,7 +182,10 @@ impl PrincessPriceCache {
         if ex.is_none() && xt.is_none() {
             return None;
         }
-        Some(merge_products(ex.unwrap_or_default(), xt.unwrap_or_default()))
+        Some(merge_products(
+            ex.unwrap_or_default(),
+            xt.unwrap_or_default(),
+        ))
     }
 
     /// Like [`Self::products`], but the fleet-wide extras come from a shared,
@@ -189,10 +202,18 @@ impl PrincessPriceCache {
                 voyage_code,
                 currency,
                 || client.fetch_excursions(voyage_code, currency),
-                || async { extras.get(client, currency).await.map(|v| v.as_ref().clone()) },
+                || async {
+                    extras
+                        .get(client, currency)
+                        .await
+                        .map(|v| v.as_ref().clone())
+                },
             )
             .await;
-        r.ok_or_else(|| ApiError::Status { status: 502, body: format!("Princess fetch failed for {voyage_code}/{currency}") })
+        r.ok_or_else(|| ApiError::Status {
+            status: 502,
+            body: format!("Princess fetch failed for {voyage_code}/{currency}"),
+        })
     }
 }
 
@@ -203,8 +224,13 @@ const EXTRAS_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone)]
 enum ExtrasEntry {
-    Ok { fetched_at: Instant, products: Arc<Vec<PublicProduct>> },
-    Failed { retry_after: Instant },
+    Ok {
+        fetched_at: Instant,
+        products: Arc<Vec<PublicProduct>>,
+    },
+    Failed {
+        retry_after: Instant,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -219,7 +245,9 @@ enum ExtrasStep {
 
 fn extras_step(entry: Option<&ExtrasEntry>, now: Instant) -> ExtrasStep {
     match entry {
-        Some(ExtrasEntry::Ok { fetched_at, .. }) if now.saturating_duration_since(*fetched_at) < EXTRAS_TTL => {
+        Some(ExtrasEntry::Ok { fetched_at, .. })
+            if now.saturating_duration_since(*fetched_at) < EXTRAS_TTL =>
+        {
             ExtrasStep::Use
         }
         Some(ExtrasEntry::Failed { retry_after }) if now < *retry_after => ExtrasStep::Blocked,
@@ -249,7 +277,8 @@ impl PrincessExtrasCache {
         client: &PrincessGuestClient,
         currency: &str,
     ) -> Result<Arc<Vec<PublicProduct>>, ApiError> {
-        self.get_with(currency, || client.fetch_extras(currency)).await
+        self.get_with(currency, || client.fetch_extras(currency))
+            .await
     }
 
     pub(crate) async fn get_with<F, Fut>(
@@ -264,7 +293,9 @@ impl PrincessExtrasCache {
         let slot = self.slot(currency);
         let mut entry = slot.lock().await;
         match (extras_step(entry.as_ref(), Instant::now()), entry.as_ref()) {
-            (ExtrasStep::Use, Some(ExtrasEntry::Ok { products, .. })) => return Ok(products.clone()),
+            (ExtrasStep::Use, Some(ExtrasEntry::Ok { products, .. })) => {
+                return Ok(products.clone())
+            }
             (ExtrasStep::Blocked, _) => {
                 return Err(ApiError::Status {
                     status: 503,
@@ -276,11 +307,16 @@ impl PrincessExtrasCache {
         match fetch().await {
             Ok(v) => {
                 let v = Arc::new(v);
-                *entry = Some(ExtrasEntry::Ok { fetched_at: Instant::now(), products: v.clone() });
+                *entry = Some(ExtrasEntry::Ok {
+                    fetched_at: Instant::now(),
+                    products: v.clone(),
+                });
                 Ok(v)
             }
             Err(e) => {
-                *entry = Some(ExtrasEntry::Failed { retry_after: Instant::now() + EXTRAS_RETRY_AFTER });
+                *entry = Some(ExtrasEntry::Failed {
+                    retry_after: Instant::now() + EXTRAS_RETRY_AFTER,
+                });
                 Err(e)
             }
         }
@@ -301,8 +337,8 @@ pub fn princess_fetch_outcome(products: HashMap<String, PublicProduct>) -> Publi
 mod tests {
     use super::*;
     use crate::bookings::login_outcome;
-    use royaltracker_api::princess::PrincessCabin;
     use chrono::NaiveDate;
+    use royaltracker_api::princess::PrincessCabin;
 
     fn prod(code: &str) -> PublicProduct {
         PublicProduct {
@@ -322,7 +358,10 @@ mod tests {
 
     #[test]
     fn princess_empty_catalog_is_planner_not_open() {
-        assert!(matches!(princess_fetch_outcome(HashMap::new()), PublicFetch::PlannerNotOpen));
+        assert!(matches!(
+            princess_fetch_outcome(HashMap::new()),
+            PublicFetch::PlannerNotOpen
+        ));
     }
 
     #[test]
@@ -400,13 +439,28 @@ mod tests {
     #[test]
     fn extras_step_ttl_and_failure_backoff() {
         let now = Instant::now() + Duration::from_secs(100 * 3600);
-        let ok = |age: Duration| ExtrasEntry::Ok { fetched_at: now - age, products: Arc::new(vec![]) };
+        let ok = |age: Duration| ExtrasEntry::Ok {
+            fetched_at: now - age,
+            products: Arc::new(vec![]),
+        };
         assert_eq!(extras_step(None, now), ExtrasStep::Fetch);
-        assert_eq!(extras_step(Some(&ok(Duration::from_secs(3600))), now), ExtrasStep::Use);
-        assert_eq!(extras_step(Some(&ok(EXTRAS_TTL + Duration::from_secs(1))), now), ExtrasStep::Fetch);
+        assert_eq!(
+            extras_step(Some(&ok(Duration::from_secs(3600))), now),
+            ExtrasStep::Use
+        );
+        assert_eq!(
+            extras_step(Some(&ok(EXTRAS_TTL + Duration::from_secs(1))), now),
+            ExtrasStep::Fetch
+        );
         let failed = |retry_after| ExtrasEntry::Failed { retry_after };
-        assert_eq!(extras_step(Some(&failed(now + Duration::from_secs(60))), now), ExtrasStep::Blocked);
-        assert_eq!(extras_step(Some(&failed(now - Duration::from_secs(1))), now), ExtrasStep::Fetch);
+        assert_eq!(
+            extras_step(Some(&failed(now + Duration::from_secs(60))), now),
+            ExtrasStep::Blocked
+        );
+        assert_eq!(
+            extras_step(Some(&failed(now - Duration::from_secs(1))), now),
+            ExtrasStep::Fetch
+        );
     }
 
     #[tokio::test]
@@ -433,13 +487,19 @@ mod tests {
             let r = cache
                 .get_with("AUD", || async {
                     fails.set(fails.get() + 1);
-                    Err(ApiError::Status { status: 500, body: String::new() })
+                    Err(ApiError::Status {
+                        status: 500,
+                        body: String::new(),
+                    })
                 })
                 .await;
             assert!(r.is_err());
         }
         assert_eq!(fails.get(), 1);
-        assert!(cache.get_with("USD", || async { unreachable!() }).await.is_ok());
+        assert!(cache
+            .get_with("USD", || async { unreachable!() })
+            .await
+            .is_ok());
     }
 
     fn ctx() -> PrincessBookingContext {
@@ -464,7 +524,9 @@ mod tests {
         assert_eq!(b.voyage_code.as_deref(), Some("X637"));
         assert_eq!(b.currency.as_deref(), Some("USD"));
         assert_eq!(b.passenger_id.as_deref(), Some("P1"));
-        assert!(b.stateroom.is_none() && b.assigned_stateroom.is_none() && b.package_code.is_none());
+        assert!(
+            b.stateroom.is_none() && b.assigned_stateroom.is_none() && b.package_code.is_none()
+        );
         assert!(b.deck_name.is_none() && b.cabin_category.is_none());
     }
 
@@ -485,7 +547,11 @@ mod tests {
 
     #[test]
     fn princess_discovery_no_booking_records_error() {
-        let r = DiscoveryReport { persisted: 0, logins_ok: 1, errors: vec![PRINCESS_NO_BOOKING_MSG.into()] };
+        let r = DiscoveryReport {
+            persisted: 0,
+            logins_ok: 1,
+            errors: vec![PRINCESS_NO_BOOKING_MSG.into()],
+        };
         assert_eq!(login_outcome(&r).as_deref(), Some(PRINCESS_NO_BOOKING_MSG));
     }
 }

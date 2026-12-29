@@ -16,12 +16,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let exc = c.fetch_excursions("4702", "USD").await?;
     println!("excursions: {}", exc.len());
     for p in exc.iter().take(3) {
-        println!("  {} {:?} {:?} {:?}", p.product_code, p.title, p.promo_label, p.unit_label);
+        println!(
+            "  {} {:?} {:?} {:?}",
+            p.product_code, p.title, p.promo_label, p.unit_label
+        );
     }
     let extras = c.fetch_extras("USD").await?;
     println!("extras: {}", extras.len());
     for p in extras.iter().filter(|p| p.category_id == "wifi") {
-        println!("  {} {:?} base {:?} {:?}", p.product_code, p.promo_label, p.base_label, p.unit_label);
+        println!(
+            "  {} {:?} base {:?} {:?}",
+            p.product_code, p.promo_label, p.base_label, p.unit_label
+        );
     }
     Ok(())
 }

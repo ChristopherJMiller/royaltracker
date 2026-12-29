@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
+use hmac::{Hmac, Mac};
 use royaltracker_storage::PriceRepo;
 use royaltracker_types::User;
-use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 use std::sync::Arc;
@@ -54,7 +54,9 @@ pub fn verify_init_data(raw: &str, bot_token: &str) -> Result<TgUser, AuthError>
         .into_owned()
         .collect();
 
-    let hash_idx = pairs.iter().position(|(k, _)| k == "hash")
+    let hash_idx = pairs
+        .iter()
+        .position(|(k, _)| k == "hash")
         .ok_or(AuthError::Malformed("no hash"))?;
     let (_, provided_hash) = pairs.remove(hash_idx);
 
@@ -66,13 +68,13 @@ pub fn verify_init_data(raw: &str, bot_token: &str) -> Result<TgUser, AuthError>
         .collect::<Vec<_>>()
         .join("\n");
 
-    let mut mac = HmacSha256::new_from_slice(b"WebAppData")
-        .map_err(|_| AuthError::Malformed("hmac key"))?;
+    let mut mac =
+        HmacSha256::new_from_slice(b"WebAppData").map_err(|_| AuthError::Malformed("hmac key"))?;
     mac.update(bot_token.as_bytes());
     let secret_key = mac.finalize().into_bytes();
 
-    let mut mac = HmacSha256::new_from_slice(&secret_key)
-        .map_err(|_| AuthError::Malformed("hmac key 2"))?;
+    let mut mac =
+        HmacSha256::new_from_slice(&secret_key).map_err(|_| AuthError::Malformed("hmac key 2"))?;
     mac.update(data_check_string.as_bytes());
     let computed = mac.finalize().into_bytes();
     let computed_hex = hex::encode(computed);
@@ -91,12 +93,13 @@ pub fn verify_init_data(raw: &str, bot_token: &str) -> Result<TgUser, AuthError>
         }
     }
 
-    let user_json = pairs.iter().find(|(k, _)| k == "user")
+    let user_json = pairs
+        .iter()
+        .find(|(k, _)| k == "user")
         .map(|(_, v)| v.as_str())
         .ok_or(AuthError::Malformed("no user field"))?;
 
-    serde_json::from_str::<TgUser>(user_json)
-        .map_err(|_| AuthError::Malformed("user json"))
+    serde_json::from_str::<TgUser>(user_json).map_err(|_| AuthError::Malformed("user json"))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

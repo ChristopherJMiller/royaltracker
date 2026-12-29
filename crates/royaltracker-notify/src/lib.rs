@@ -3,9 +3,9 @@
 //! authed tier keeps its byte-identical Telegram output.
 
 use async_trait::async_trait;
-use royaltracker_types::Diff;
-use royaltracker_telegram::{send_diff, send_text, Bot, DiffContext};
 pub use royaltracker_telegram::PaidComparison;
+use royaltracker_telegram::{send_diff, send_text, Bot, DiffContext};
+use royaltracker_types::Diff;
 
 /// Where a single alert is delivered. Core maps a stored subscriber
 /// (Telegram chat, web-push registration, or email) to one of these.
@@ -168,9 +168,9 @@ impl Notifier for Dispatcher {
             },
             // Text alerts (cabin assignments) are an authed-tier concern; public
             // channels only receive price drops for now.
-            NotifyTarget::WebPush(_) | NotifyTarget::Email { .. } => {
-                Err(NotifyError::Permanent("text alert unsupported on this channel".into()))
-            }
+            NotifyTarget::WebPush(_) | NotifyTarget::Email { .. } => Err(NotifyError::Permanent(
+                "text alert unsupported on this channel".into(),
+            )),
         }
     }
 }

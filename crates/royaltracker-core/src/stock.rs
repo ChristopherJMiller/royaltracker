@@ -85,18 +85,37 @@ mod tests {
 
     #[test]
     fn back_in_stock() {
-        let a = stock_alert(Some(&snap("outOfStock", 0, &[])), &snap("inStock", 12, &[4, 8]), false);
+        let a = stock_alert(
+            Some(&snap("outOfStock", 0, &[])),
+            &snap("inStock", 12, &[4, 8]),
+            false,
+        );
         assert!(matches!(a, Some(StockAlert::BackInStock(s)) if s.left == Some(12)));
         // Coming back with only a few seats is still "back in stock".
-        let a = stock_alert(Some(&snap("outOfStock", 0, &[])), &snap("lowStock", 2, &[2]), false);
+        let a = stock_alert(
+            Some(&snap("outOfStock", 0, &[])),
+            &snap("lowStock", 2, &[2]),
+            false,
+        );
         assert!(matches!(a, Some(StockAlert::BackInStock(_))));
     }
 
     #[test]
     fn selling_out_alerts_on_the_drop_only() {
-        let a = stock_alert(Some(&snap("inStock", 14, &[14])), &snap("lowStock", 8, &[8]), false);
+        let a = stock_alert(
+            Some(&snap("inStock", 14, &[14])),
+            &snap("lowStock", 8, &[8]),
+            false,
+        );
         assert!(matches!(a, Some(StockAlert::SellingOut(s)) if s.left == Some(8)));
-        assert_eq!(stock_alert(Some(&snap("lowStock", 8, &[8])), &snap("lowStock", 2, &[2]), false), None);
+        assert_eq!(
+            stock_alert(
+                Some(&snap("lowStock", 8, &[8])),
+                &snap("lowStock", 2, &[2]),
+                false
+            ),
+            None
+        );
     }
 
     #[test]
@@ -116,15 +135,28 @@ mod tests {
 
     #[test]
     fn message() {
-        let a = stock_alert(Some(&snap("outOfStock", 0, &[])), &snap("inStock", 12, &[4, 8]), false).unwrap();
-        let (headline, text) =
-            stock_alert_text(&a, "Fjord Valley", "Celebrity Apex · 7 nights", Some("$129.00 per person"));
+        let a = stock_alert(
+            Some(&snap("outOfStock", 0, &[])),
+            &snap("inStock", 12, &[4, 8]),
+            false,
+        )
+        .unwrap();
+        let (headline, text) = stock_alert_text(
+            &a,
+            "Fjord Valley",
+            "Celebrity Apex · 7 nights",
+            Some("$129.00 per person"),
+        );
         assert_eq!(headline, "🟢 Back in stock: Fjord Valley");
         assert_eq!(
             text,
             "🟢 Back in stock: Fjord Valley\n🚢 Celebrity Apex · 7 nights\n$129.00 per person · 12 left (4 · 8 per departure)"
         );
-        let a = StockAlert::SellingOut(Stock { level: StockLevel::Low, left: Some(2), departures: vec![] });
+        let a = StockAlert::SellingOut(Stock {
+            level: StockLevel::Low,
+            left: Some(2),
+            departures: vec![],
+        });
         let (_, text) = stock_alert_text(&a, "Kayak", "Apex", None);
         assert_eq!(text, "⏳ Selling out: Kayak\n🚢 Apex\nOnly 2 left");
     }

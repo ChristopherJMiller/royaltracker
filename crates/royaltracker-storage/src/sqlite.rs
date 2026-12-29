@@ -1,17 +1,17 @@
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use royaltracker_types::{
-    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PaidUnit, PriceSnapshot, PublicChannelKind,
-    Sailing, User, WatchedProduct,
+    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PaidUnit,
+    PriceSnapshot, PublicChannelKind, Sailing, User, WatchedProduct,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
 
 use crate::repo::{
-    ActiveAccount, BookedChanges, CatalogEntry, DeckPlan, HistoryPoint, NewCruiseAccount, NewPublicChannel, NewUser,
-    PriceRepo, PublicPriceDto, PublicSubscriber, PublicSubscriptionRow, SailingDiff, SailingKey,
-    SailingSnapshot, ScrapeTarget, ShipRef, StorageError, SubscriberInfo,
+    ActiveAccount, BookedChanges, CatalogEntry, DeckPlan, HistoryPoint, NewCruiseAccount,
+    NewPublicChannel, NewUser, PriceRepo, PublicPriceDto, PublicSubscriber, PublicSubscriptionRow,
+    SailingDiff, SailingKey, SailingSnapshot, ScrapeTarget, ShipRef, StorageError, SubscriberInfo,
 };
 
 fn scope_to_opt(s: String) -> Option<String> {
@@ -169,10 +169,12 @@ impl PriceRepo for SqliteRepo {
 
     async fn deactivate_user(&self, chat_id: i64) -> Result<(), StorageError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE users SET active = 0, updated_at = datetime('now') WHERE telegram_chat_id = ?1")
-            .bind(chat_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE users SET active = 0, updated_at = datetime('now') WHERE telegram_chat_id = ?1",
+        )
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
         // Unregistering deletes the stored cruise logins: linking a line later
         // must not silently resume scraping with the old credentials.
         sqlx::query(
@@ -263,11 +265,12 @@ impl PriceRepo for SqliteRepo {
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-        let res = sqlx::query("DELETE FROM cruise_accounts WHERE user_id = ?1 AND cruise_line = ?2")
-            .bind(user_id)
-            .bind(line.as_str())
-            .execute(&mut *tx)
-            .await?;
+        let res =
+            sqlx::query("DELETE FROM cruise_accounts WHERE user_id = ?1 AND cruise_line = ?2")
+                .bind(user_id)
+                .bind(line.as_str())
+                .execute(&mut *tx)
+                .await?;
         tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
@@ -507,10 +510,12 @@ impl PriceRepo for SqliteRepo {
     }
 
     async fn deactivate_watched(&self, watched_id: i64) -> Result<(), StorageError> {
-        sqlx::query("UPDATE products_watched SET active = 0, dismissed_at = datetime('now') WHERE id = ?1")
-            .bind(watched_id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE products_watched SET active = 0, dismissed_at = datetime('now') WHERE id = ?1",
+        )
+        .bind(watched_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -593,7 +598,10 @@ impl PriceRepo for SqliteRepo {
         Ok(changes)
     }
 
-    async fn list_booked_items(&self, reservation_id: &str) -> Result<Vec<BookedItem>, StorageError> {
+    async fn list_booked_items(
+        &self,
+        reservation_id: &str,
+    ) -> Result<Vec<BookedItem>, StorageError> {
         let rows = sqlx::query(
             r#"SELECT reservation_id, product_code, category_prefix, title, unit, adults, children,
                       paid_total, paid_each, currency, last_alert_total, orders_read_at
@@ -782,7 +790,10 @@ impl PriceRepo for SqliteRepo {
         if ids.is_empty() {
             return Ok(());
         }
-        let placeholders = (1..=ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let placeholders = (1..=ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
         let sql = format!("UPDATE diffs SET notified = 1 WHERE id IN ({placeholders})");
         let mut q = sqlx::query(&sql);
         for id in ids {
@@ -1232,7 +1243,9 @@ impl PriceRepo for SqliteRepo {
         .bind(tracked_id)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_public_subscriber_sqlite).collect()
+        rows.into_iter()
+            .map(row_to_public_subscriber_sqlite)
+            .collect()
     }
 
     async fn list_public_subscriptions_for_device(
@@ -1316,7 +1329,10 @@ impl PriceRepo for SqliteRepo {
         if ids.is_empty() {
             return Ok(());
         }
-        let placeholders = (1..=ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let placeholders = (1..=ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
         let sql = format!("UPDATE sailing_diffs SET notified = 1 WHERE id IN ({placeholders})");
         let mut q = sqlx::query(&sql);
         for id in ids {
@@ -1364,8 +1380,7 @@ fn row_to_watched_sqlite(r: sqlx::sqlite::SqliteRow) -> Result<WatchedProduct, S
         product_code: r.try_get("product_code")?,
         label: r.try_get("label")?,
         active: active_i != 0,
-        alert_mode: AlertMode::from_str(&mode_s)
-            .map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
+        alert_mode: AlertMode::from_str(&mode_s).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
         alert_threshold: r.try_get("alert_threshold")?,
         alert_on_paid: r.try_get::<i64, _>("alert_on_paid")? != 0,
     })
@@ -1512,8 +1527,7 @@ fn row_to_public_subscriber_sqlite(
     Ok(PublicSubscriber {
         subscription_id: r.try_get("subscription_id")?,
         channel_id: r.try_get("channel_id")?,
-        kind: PublicChannelKind::from_str(&kind_s)
-            .map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
+        kind: PublicChannelKind::from_str(&kind_s).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
         endpoint: r.try_get("endpoint")?,
         p256dh: r.try_get("p256dh")?,
         auth: r.try_get("auth")?,

@@ -18,10 +18,19 @@ pub struct PrincessVoyage {
 /// or parseable sail date are skipped.
 pub fn parse_schedule(v: &serde_json::Value) -> Vec<PrincessVoyage> {
     let mut out = Vec::new();
-    let products = v.get("products").and_then(|p| p.as_array()).into_iter().flatten();
+    let products = v
+        .get("products")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten();
     for p in products {
         let itinerary = p.get("name").and_then(|n| n.as_str()).unwrap_or("").trim();
-        for c in p.get("cruises").and_then(|c| c.as_array()).into_iter().flatten() {
+        for c in p
+            .get("cruises")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+        {
             let voyage = c.get("voyage");
             let code = c.get("id").and_then(|s| s.as_str()).unwrap_or("");
             let ship = voyage
@@ -55,7 +64,11 @@ pub fn parse_schedule(v: &serde_json::Value) -> Vec<PrincessVoyage> {
         }
     }
     out.sort_by(|a, b| {
-        (&a.ship_code, a.sail_date, &a.voyage_code).cmp(&(&b.ship_code, b.sail_date, &b.voyage_code))
+        (&a.ship_code, a.sail_date, &a.voyage_code).cmp(&(
+            &b.ship_code,
+            b.sail_date,
+            &b.voyage_code,
+        ))
     });
     out
 }

@@ -78,7 +78,11 @@ pub async fn verify_turnstile(
         .send()
         .await
     {
-        Ok(r) => r.json::<SiteVerify>().await.map(|x| x.success).unwrap_or(false),
+        Ok(r) => r
+            .json::<SiteVerify>()
+            .await
+            .map(|x| x.success)
+            .unwrap_or(false),
         Err(_) => false,
     }
 }
@@ -109,7 +113,10 @@ mod tests {
         let id = mint_device_id();
         let good = set_cookie_header(&id, key);
         // Wrong key → reject.
-        assert_eq!(read_device(&cookie_from(&good), b"a-different-key-bbbb"), None);
+        assert_eq!(
+            read_device(&cookie_from(&good), b"a-different-key-bbbb"),
+            None
+        );
         // Forged signature → reject.
         let mut forged = HeaderMap::new();
         forged.insert(

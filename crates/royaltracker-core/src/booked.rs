@@ -50,14 +50,24 @@ pub async fn read_account_orders(
         let lines = match clients.get(&t.brand) {
             None => Err("no client".to_string()),
             Some(c) => c
-                .fetch_order_lines(t.brand, &t.ship_code, &t.sail_wire, &t.passenger_id, &t.reservation_id, gap)
+                .fetch_order_lines(
+                    t.brand,
+                    &t.ship_code,
+                    &t.sail_wire,
+                    &t.passenger_id,
+                    &t.reservation_id,
+                    gap,
+                )
                 .await
                 .map_err(|e| e.to_string()),
         };
         if let Err(e) = &lines {
             warn!(brand = %t.brand, error = %e, "order history read failed");
         }
-        out.push(OrderRead { reservation_id: t.reservation_id.clone(), lines });
+        out.push(OrderRead {
+            reservation_id: t.reservation_id.clone(),
+            lines,
+        });
     }
     out
 }
@@ -190,14 +200,18 @@ pub fn summarize_orders(
 ) -> Vec<BookedItem> {
     let mut latest: BTreeMap<(&str, &str), &OrderLine> = BTreeMap::new();
     for l in lines {
-        if l.guest_reservation_id.as_deref().is_some_and(|r| r != reservation_id) {
+        if l.guest_reservation_id
+            .as_deref()
+            .is_some_and(|r| r != reservation_id)
+        {
             continue;
         }
         let key = (l.product_code.as_str(), l.guest_id.as_str());
         // Order dates carry no time: on a same-day tie (a rebook whose old
         // order isn't cancelled yet) the cheaper line is the rebook.
         let newer = latest.get(&key).is_none_or(|prev| {
-            (l.order_date, -l.subtotal, &l.order_code) > (prev.order_date, -prev.subtotal, &prev.order_code)
+            (l.order_date, -l.subtotal, &l.order_code)
+                > (prev.order_date, -prev.subtotal, &prev.order_code)
         });
         if newer {
             latest.insert(key, l);
@@ -223,9 +237,15 @@ pub fn summarize_orders(
     by_product
         .into_iter()
         .filter_map(|(code, guests)| {
-            let paid = guests.iter().map(|l| per_unit(l)).collect::<Option<Vec<f64>>>()?;
+            let paid = guests
+                .iter()
+                .map(|l| per_unit(l))
+                .collect::<Option<Vec<f64>>>()?;
             let first = guests[0];
-            let adults = guests.iter().filter(|l| l.guest_type == GuestType::Adult).count() as u32;
+            let adults = guests
+                .iter()
+                .filter(|l| l.guest_type == GuestType::Adult)
+                .count() as u32;
             Some(BookedItem {
                 reservation_id: reservation_id.to_string(),
                 category_prefix: first.category_prefix.clone(),
@@ -235,7 +255,10 @@ pub fn summarize_orders(
                 adults,
                 children: guests.len() as u32 - adults,
                 paid_total: round2(paid.iter().sum()),
-                paid_each: paid.iter().all(|p| (p - paid[0]).abs() < CENT).then_some(paid[0]),
+                paid_each: paid
+                    .iter()
+                    .all(|p| (p - paid[0]).abs() < CENT)
+                    .then_some(paid[0]),
                 currency: first.currency.clone(),
                 last_alert_total: None,
                 orders_read_at: now,
@@ -249,13 +272,17 @@ pub fn summarize_orders(
 pub fn today_total(item: &BookedItem, adult: Option<f64>, child: Option<f64>) -> Option<f64> {
     let adult = adult?;
     let child = child.unwrap_or(adult);
-    Some(round2(f64::from(item.adults) * adult + f64::from(item.children) * child))
+    Some(round2(
+        f64::from(item.adults) * adult + f64::from(item.children) * child,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PaidStatus {
     /// Rebooking everyone now saves `savings` in total.
-    Cheaper { savings: f64 },
+    Cheaper {
+        savings: f64,
+    },
     Same,
     PaidLess,
 }
@@ -274,7 +301,9 @@ pub fn paid_status(item: &BookedItem, today_total: f64, nights: Option<i32>) -> 
         PaidStatus::Same
     } else if diff > 0.0 {
         let times = unit_count(item, nights).map_or(1.0, f64::from);
-        PaidStatus::Cheaper { savings: round2(diff * times) }
+        PaidStatus::Cheaper {
+            savings: round2(diff * times),
+        }
     } else {
         PaidStatus::PaidLess
     }
@@ -314,7 +343,11 @@ pub fn paid_label(item: &BookedItem, currency: Option<&str>) -> String {
 
 /// How the savings add up, e.g. "2 guests × 7 days × $4.00". Only when
 /// everyone paid the same and there is more than one factor.
-pub fn savings_breakdown(item: &BookedItem, today_total: f64, nights: Option<i32>) -> Option<String> {
+pub fn savings_breakdown(
+    item: &BookedItem,
+    today_total: f64,
+    nights: Option<i32>,
+) -> Option<String> {
     let each = item.paid_each?;
     let guests = item.adults + item.children;
     let diff = round2(each - today_total / f64::from(guests));
@@ -323,7 +356,11 @@ pub fn savings_breakdown(item: &BookedItem, today_total: f64, nights: Option<i32
         parts.push(format!("{guests} guests"));
     }
     if let Some(n) = unit_count(item, nights) {
-        let word = if item.unit == PaidUnit::Day { "days" } else { "nights" };
+        let word = if item.unit == PaidUnit::Day {
+            "days"
+        } else {
+            "nights"
+        };
         parts.push(format!("{n} {word}"));
     }
     parts.push(format_money(diff, item.currency.as_deref()));
@@ -369,7 +406,15 @@ mod tests {
     }
 
     fn adult(guest: &str, unit: PaidUnit, subtotal: f64) -> OrderLine {
-        line(guest, None, GuestType::Adult, unit, subtotal, 1, "2026-09-12")
+        line(
+            guest,
+            None,
+            GuestType::Adult,
+            unit,
+            subtotal,
+            1,
+            "2026-09-12",
+        )
     }
 
     fn one(lines: &[OrderLine]) -> royaltracker_types::BookedItem {
@@ -380,7 +425,10 @@ mod tests {
 
     #[test]
     fn per_day_two_guests_same_price() {
-        let i = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 510.93)]);
+        let i = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 510.93),
+        ]);
         assert_eq!(i.paid_total, 145.98);
         assert_eq!(i.paid_each, Some(72.99));
         assert_eq!((i.adults, i.children), (2, 0));
@@ -393,8 +441,24 @@ mod tests {
     #[test]
     fn latest_order_wins_per_guest() {
         let i = one(&[
-            line("g1", None, GuestType::Adult, PaidUnit::Day, 510.93, 1, "2026-09-12"),
-            line("g1", None, GuestType::Adult, PaidUnit::Day, 482.93, 1, "2026-11-02"),
+            line(
+                "g1",
+                None,
+                GuestType::Adult,
+                PaidUnit::Day,
+                510.93,
+                1,
+                "2026-09-12",
+            ),
+            line(
+                "g1",
+                None,
+                GuestType::Adult,
+                PaidUnit::Day,
+                482.93,
+                1,
+                "2026-11-02",
+            ),
         ]);
         assert_eq!(i.paid_total, 68.99);
         assert_eq!(i.adults, 1);
@@ -403,9 +467,33 @@ mod tests {
     #[test]
     fn other_reservation_guests_ignored() {
         let i = one(&[
-            line("g1", Some(RES), GuestType::Adult, PaidUnit::Day, 510.93, 1, "2026-09-12"),
-            line("g2", Some("7654321"), GuestType::Adult, PaidUnit::Day, 510.93, 1, "2026-09-12"),
-            line("g3", None, GuestType::Adult, PaidUnit::Day, 510.93, 1, "2026-09-12"),
+            line(
+                "g1",
+                Some(RES),
+                GuestType::Adult,
+                PaidUnit::Day,
+                510.93,
+                1,
+                "2026-09-12",
+            ),
+            line(
+                "g2",
+                Some("7654321"),
+                GuestType::Adult,
+                PaidUnit::Day,
+                510.93,
+                1,
+                "2026-09-12",
+            ),
+            line(
+                "g3",
+                None,
+                GuestType::Adult,
+                PaidUnit::Day,
+                510.93,
+                1,
+                "2026-09-12",
+            ),
         ]);
         assert_eq!(i.adults, 2);
         assert_eq!(i.paid_total, 145.98);
@@ -420,7 +508,15 @@ mod tests {
 
     #[test]
     fn quantity_divides_each_price() {
-        let i = one(&[line("g1", None, GuestType::Adult, PaidUnit::Each, 40.0, 2, "2026-09-12")]);
+        let i = one(&[line(
+            "g1",
+            None,
+            GuestType::Adult,
+            PaidUnit::Each,
+            40.0,
+            2,
+            "2026-09-12",
+        )]);
         assert_eq!(i.paid_total, 20.0);
         assert_eq!(i.paid_each, Some(20.0));
     }
@@ -430,7 +526,15 @@ mod tests {
         let i = one(&[
             adult("g1", PaidUnit::Day, 482.93),
             adult("g2", PaidUnit::Day, 482.93),
-            line("g3", None, GuestType::Child, PaidUnit::Day, 482.93, 1, "2026-09-12"),
+            line(
+                "g3",
+                None,
+                GuestType::Child,
+                PaidUnit::Day,
+                482.93,
+                1,
+                "2026-09-12",
+            ),
         ]);
         assert_eq!((i.adults, i.children), (2, 1));
         assert_eq!(today_total(&i, Some(68.99), None), Some(206.97));
@@ -439,15 +543,24 @@ mod tests {
 
     #[test]
     fn cheaper_same_paid_less() {
-        let i = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 510.93)]);
-        assert_eq!(paid_status(&i, 137.98, Some(7)), PaidStatus::Cheaper { savings: 56.0 });
+        let i = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 510.93),
+        ]);
+        assert_eq!(
+            paid_status(&i, 137.98, Some(7)),
+            PaidStatus::Cheaper { savings: 56.0 }
+        );
         assert_eq!(paid_status(&i, 145.98, Some(7)), PaidStatus::Same);
         assert_eq!(paid_status(&i, 150.0, Some(7)), PaidStatus::PaidLess);
     }
 
     #[test]
     fn pair_deal_is_not_cheaper() {
-        let i = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 255.50)]);
+        let i = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 255.50),
+        ]);
         assert_eq!(i.paid_total, 109.49);
         assert_eq!(i.paid_each, None);
         assert_eq!(paid_status(&i, 137.98, Some(7)), PaidStatus::PaidLess);
@@ -456,7 +569,10 @@ mod tests {
 
     #[test]
     fn alert_rules() {
-        let mut i = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 510.93)]);
+        let mut i = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 510.93),
+        ]);
         assert!(should_alert_below_paid(&i, 137.98));
         assert!(!should_alert_below_paid(&i, 145.50)); // under $1 below what was paid
         i.last_alert_total = Some(137.98);
@@ -466,30 +582,48 @@ mod tests {
 
     #[test]
     fn labels() {
-        let day = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 510.93)]);
+        let day = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 510.93),
+        ]);
         assert_eq!(paid_label(&day, None), "$72.99/day");
         let night = one(&[adult("g1", PaidUnit::Night, 293.93)]);
         assert_eq!(paid_label(&night, None), "$41.99/night");
-        let pair = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 255.50)]);
+        let pair = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 255.50),
+        ]);
         assert_eq!(paid_label(&pair, None), "$109.49/day for 2");
         let pass = one(&[adult("g1", PaidUnit::Each, 219.99)]);
         assert_eq!(paid_label(&pass, None), "$219.99");
-        let passes = one(&[adult("g1", PaidUnit::Each, 249.99), adult("g2", PaidUnit::Each, 189.99)]);
+        let passes = one(&[
+            adult("g1", PaidUnit::Each, 249.99),
+            adult("g2", PaidUnit::Each, 189.99),
+        ]);
         assert_eq!(paid_label(&passes, None), "$439.98 for 2");
     }
 
     #[test]
     fn breakdown() {
-        let day = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 510.93)]);
+        let day = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 510.93),
+        ]);
         assert_eq!(
             savings_breakdown(&day, 137.98, Some(7)).as_deref(),
             Some("2 guests × 7 days × $4.00")
         );
         let night = one(&[adult("g1", PaidUnit::Night, 293.93)]);
-        assert_eq!(savings_breakdown(&night, 38.99, Some(7)).as_deref(), Some("7 nights × $3.00"));
+        assert_eq!(
+            savings_breakdown(&night, 38.99, Some(7)).as_deref(),
+            Some("7 nights × $3.00")
+        );
         let pass = one(&[adult("g1", PaidUnit::Each, 219.99)]);
         assert_eq!(savings_breakdown(&pass, 189.99, Some(7)), None);
-        let pair = one(&[adult("g1", PaidUnit::Day, 510.93), adult("g2", PaidUnit::Day, 255.50)]);
+        let pair = one(&[
+            adult("g1", PaidUnit::Day, 510.93),
+            adult("g2", PaidUnit::Day, 255.50),
+        ]);
         assert_eq!(savings_breakdown(&pair, 100.0, Some(7)), None);
     }
 }
@@ -518,11 +652,17 @@ mod merge_tests {
     }
 
     fn ok(res: &str, lines: Vec<OrderLine>) -> OrderRead {
-        OrderRead { reservation_id: res.into(), lines: Ok(lines) }
+        OrderRead {
+            reservation_id: res.into(),
+            lines: Ok(lines),
+        }
     }
 
     fn failed(res: &str) -> OrderRead {
-        OrderRead { reservation_id: res.into(), lines: Err("boom".into()) }
+        OrderRead {
+            reservation_id: res.into(),
+            lines: Err("boom".into()),
+        }
     }
 
     #[test]
@@ -536,7 +676,11 @@ mod merge_tests {
 
     #[test]
     fn one_failed_account_makes_reservation_stale() {
-        let m = merge_reads(vec![ok("R2", vec![l("O1", "g1")]), failed("R2"), ok("R1", vec![])]);
+        let m = merge_reads(vec![
+            ok("R2", vec![l("O1", "g1")]),
+            failed("R2"),
+            ok("R1", vec![]),
+        ]);
         assert!(!m.contains_key("R2"));
         assert!(m.contains_key("R1")); // read fine, nothing booked
     }
@@ -613,16 +757,34 @@ mod review_fix_tests {
             booking("R4", Brand::Royal, (2026, 9, 1)),
         ];
         let reads = unread_bookings(&bookings, &[target("R1")], today);
-        assert_eq!(reads.iter().map(|r| r.reservation_id.as_str()).collect::<Vec<_>>(), ["R2"]);
+        assert_eq!(
+            reads
+                .iter()
+                .map(|r| r.reservation_id.as_str())
+                .collect::<Vec<_>>(),
+            ["R2"]
+        );
         assert!(reads[0].lines.is_err());
 
         let all = unread_bookings(&bookings, &[], today);
-        assert_eq!(all.iter().map(|r| r.reservation_id.as_str()).collect::<Vec<_>>(), ["R1", "R2"]);
-        let merged = merge_reads(all.into_iter().chain([OrderRead {
-            reservation_id: "R1".into(),
-            lines: Ok(vec![]),
-        }]).collect());
-        assert!(merged.is_empty(), "R1 read by one account only must stay stale");
+        assert_eq!(
+            all.iter()
+                .map(|r| r.reservation_id.as_str())
+                .collect::<Vec<_>>(),
+            ["R1", "R2"]
+        );
+        let merged = merge_reads(
+            all.into_iter()
+                .chain([OrderRead {
+                    reservation_id: "R1".into(),
+                    lines: Ok(vec![]),
+                }])
+                .collect(),
+        );
+        assert!(
+            merged.is_empty(),
+            "R1 read by one account only must stay stale"
+        );
     }
 
     #[test]

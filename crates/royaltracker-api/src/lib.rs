@@ -4,15 +4,15 @@ mod client;
 mod error;
 mod graphql;
 mod orders;
-mod public;
 pub mod princess;
+mod public;
 pub mod scrub;
 
-pub use auth::{TokenState, decode_account_id};
+pub use auth::{decode_account_id, TokenState};
 pub use catalog::ProductPrice;
 pub use client::{
-    build_emulated_client, warm_up_host, AssignedRoom, BookingSummary, CruiseClient, CruiseClientConfig,
-    DEFAULT_USER_AGENT,
+    build_emulated_client, warm_up_host, AssignedRoom, BookingSummary, CruiseClient,
+    CruiseClientConfig, DEFAULT_USER_AGENT,
 };
 pub use error::ApiError;
 pub use graphql::{parse_money_cents, Category, GraphqlProduct};

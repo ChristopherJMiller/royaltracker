@@ -28,7 +28,12 @@ async fn princess_login_returns_booking_context() {
     );
     // Best-effort in the client, so report it rather than fail on it.
     match &ctx.cabin {
-        Some(c) => eprintln!("ok: cabin {} deck {:?} category {:?}", c.number, c.deck_name, c.category),
-        None => eprintln!("warn: no cabin from booking/summary (unassigned, or the call failed; see logs)"),
+        Some(c) => eprintln!(
+            "ok: cabin {} deck {:?} category {:?}",
+            c.number, c.deck_name, c.category
+        ),
+        None => eprintln!(
+            "warn: no cabin from booking/summary (unassigned, or the call failed; see logs)"
+        ),
     }
 }

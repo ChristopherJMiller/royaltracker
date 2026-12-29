@@ -91,12 +91,19 @@ pub fn build_app_client() -> Result<wreq::Client, ApiError> {
 
 /// Hit a brand homepage once to seed Akamai's `_abck` / `bm_sz` cookies before
 /// making API calls from that jar. See `CruiseClient::warm_up` for the rationale.
-pub async fn warm_up_host(http: &wreq::Client, user_agent: &str, host: &str) -> Result<(), ApiError> {
+pub async fn warm_up_host(
+    http: &wreq::Client,
+    user_agent: &str,
+    host: &str,
+) -> Result<(), ApiError> {
     let url = format!("https://{host}/");
     let resp = http
         .get(&url)
         .header("User-Agent", user_agent)
-        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        )
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await?;
@@ -157,7 +164,10 @@ impl CruiseClient {
         let resp = self
             .http
             .post(&url)
-            .header("Authorization", format!("Basic {}", self.cfg.basic_auth_b64))
+            .header(
+                "Authorization",
+                format!("Basic {}", self.cfg.basic_auth_b64),
+            )
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("User-Agent", &self.cfg.user_agent)
             .header("Accept", "application/json, text/plain, */*")
@@ -253,10 +263,7 @@ impl CruiseClient {
         tracing::debug!(brand = ?brand, body_len = body_text.len(), body = %body_text, "list_bookings_for: raw body");
 
         let value: serde_json::Value = serde_json::from_str(&body_text)?;
-        let bookings = match value
-            .get("payload")
-            .and_then(|p| p.get("profileBookings"))
-        {
+        let bookings = match value.get("payload").and_then(|p| p.get("profileBookings")) {
             Some(b) => match serde_json::from_value::<Vec<BookingSummary>>(b.clone()) {
                 Ok(v) => v,
                 Err(e) => {
@@ -736,13 +743,22 @@ mod tests {
 
     #[test]
     fn real_rooms_are_counted() {
-        assert_eq!(scan(&["9434", "9434"]).rooms, HashMap::from([("9434".to_string(), 2)]));
-        assert_eq!(scan(&["9434"]).into_room(), AssignedRoom::Room("9434".into()));
+        assert_eq!(
+            scan(&["9434", "9434"]).rooms,
+            HashMap::from([("9434".to_string(), 2)])
+        );
+        assert_eq!(
+            scan(&["9434"]).into_room(),
+            AssignedRoom::Room("9434".into())
+        );
     }
 
     #[test]
     fn placeholder_rooms_are_unknown() {
-        assert_eq!(scan(&["GTY", "NONE", " "]).into_room(), AssignedRoom::Unknown);
+        assert_eq!(
+            scan(&["GTY", "NONE", " "]).into_room(),
+            AssignedRoom::Unknown
+        );
         assert_eq!(scan(&[]).into_room(), AssignedRoom::Unknown);
     }
 
@@ -756,7 +772,10 @@ mod tests {
 
     #[test]
     fn a_real_room_beats_a_masked_one() {
-        assert_eq!(scan(&["*****", "9434"]).into_room(), AssignedRoom::Room("9434".into()));
+        assert_eq!(
+            scan(&["*****", "9434"]).into_room(),
+            AssignedRoom::Room("9434".into())
+        );
     }
 
     #[test]

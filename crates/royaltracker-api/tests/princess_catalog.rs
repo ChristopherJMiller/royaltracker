@@ -2,7 +2,10 @@ use royaltracker_api::princess::{apply_product_details, parse_search_hits};
 use royaltracker_api::PublicProduct;
 
 fn fixture(name: &str) -> serde_json::Value {
-    let path = format!("{}/tests/fixtures/princess/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/princess/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 fn parse(v: &serde_json::Value, cat: &str, cur: &str) -> Vec<PublicProduct> {
@@ -28,7 +31,10 @@ fn excursion_hit_maps_price_and_unit() {
 #[test]
 fn wifi_list_price_becomes_base() {
     let p = parse(&fixture("search_wifi.json"), "wifi", "USD");
-    let w = p.iter().find(|p| p.product_code == "wifi-single-device").unwrap();
+    let w = p
+        .iter()
+        .find(|p| p.product_code == "wifi-single-device")
+        .unwrap();
     assert!(w.base_cents.unwrap() > w.promo_cents.unwrap());
     assert_eq!(w.base_cents, Some(2999));
     assert_eq!(w.category_name, "Wi-Fi");

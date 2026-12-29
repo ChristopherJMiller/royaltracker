@@ -43,7 +43,11 @@ async fn repo() -> Option<(DefaultRepo, String)> {
     let r = connect(&url).await.unwrap();
     r.migrate().await.unwrap();
     // Cascades to its watches and booked items (a shared Postgres DB).
-    raw_exec(&url, &format!("DELETE FROM bookings WHERE reservation_id = '{RES}'")).await;
+    raw_exec(
+        &url,
+        &format!("DELETE FROM bookings WHERE reservation_id = '{RES}'"),
+    )
+    .await;
     r.upsert_booking(&Booking {
         reservation_id: RES.into(),
         brand: Brand::Royal,
@@ -94,14 +98,26 @@ async fn active_watch(r: &DefaultRepo, code: &str) -> Option<WatchedProduct> {
 #[tokio::test]
 async fn replace_reports_added_and_removed() {
     let Some((r, _)) = repo().await else { return };
-    let c = r.replace_booked_items(RES, &[item("A", 10.0), item("B", 20.0)]).await.unwrap();
+    let c = r
+        .replace_booked_items(RES, &[item("A", 10.0), item("B", 20.0)])
+        .await
+        .unwrap();
     let mut added: Vec<_> = c.added.iter().map(|i| i.product_code.as_str()).collect();
     added.sort();
     assert_eq!(added, ["A", "B"]);
     assert!(c.removed.is_empty());
 
-    let c = r.replace_booked_items(RES, &[item("B", 20.0), item("C", 30.0)]).await.unwrap();
-    assert_eq!(c.added.iter().map(|i| i.product_code.as_str()).collect::<Vec<_>>(), ["C"]);
+    let c = r
+        .replace_booked_items(RES, &[item("B", 20.0), item("C", 30.0)])
+        .await
+        .unwrap();
+    assert_eq!(
+        c.added
+            .iter()
+            .map(|i| i.product_code.as_str())
+            .collect::<Vec<_>>(),
+        ["C"]
+    );
     assert_eq!(c.removed, ["A"]);
 
     let stored = r.list_booked_items(RES).await.unwrap();
@@ -115,20 +131,35 @@ async fn replace_reports_added_and_removed() {
 #[tokio::test]
 async fn changed_paid_total_resets_last_alert() {
     let Some((r, _)) = repo().await else { return };
-    r.replace_booked_items(RES, &[item("B", 145.98)]).await.unwrap();
+    r.replace_booked_items(RES, &[item("B", 145.98)])
+        .await
+        .unwrap();
     r.set_booked_last_alert(RES, "B", 137.98).await.unwrap();
 
-    r.replace_booked_items(RES, &[item("B", 145.98)]).await.unwrap();
-    assert_eq!(r.list_booked_items(RES).await.unwrap()[0].last_alert_total, Some(137.98));
+    r.replace_booked_items(RES, &[item("B", 145.98)])
+        .await
+        .unwrap();
+    assert_eq!(
+        r.list_booked_items(RES).await.unwrap()[0].last_alert_total,
+        Some(137.98)
+    );
 
-    r.replace_booked_items(RES, &[item("B", 137.98)]).await.unwrap();
-    assert_eq!(r.list_booked_items(RES).await.unwrap()[0].last_alert_total, None);
+    r.replace_booked_items(RES, &[item("B", 137.98)])
+        .await
+        .unwrap();
+    assert_eq!(
+        r.list_booked_items(RES).await.unwrap()[0].last_alert_total,
+        None
+    );
 }
 
 #[tokio::test]
 async fn ensure_creates_tracked_watch() {
     let Some((r, _)) = repo().await else { return };
-    let id = r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap();
+    let id = r
+        .ensure_booked_watch(RES, "beverage", "B", "Item B")
+        .await
+        .unwrap();
     let w = active_watch(&r, "B").await.unwrap();
     assert_eq!(Some(w.id), id);
     assert!(w.alert_on_paid);
@@ -139,8 +170,15 @@ async fn ensure_creates_tracked_watch() {
 async fn ensure_switches_existing_watch_to_paid() {
     let Some((r, _)) = repo().await else { return };
     let id = r.upsert_watched(RES, "beverage", "B", None).await.unwrap();
-    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0)).await.unwrap();
-    assert_eq!(r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap(), Some(id));
+    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0))
+        .await
+        .unwrap();
+    assert_eq!(
+        r.ensure_booked_watch(RES, "beverage", "B", "Item B")
+            .await
+            .unwrap(),
+        Some(id)
+    );
     assert!(active_watch(&r, "B").await.unwrap().alert_on_paid);
 }
 
@@ -149,7 +187,12 @@ async fn dismissed_watch_not_readded() {
     let Some((r, _)) = repo().await else { return };
     let id = r.upsert_watched(RES, "beverage", "B", None).await.unwrap();
     r.deactivate_watched(id).await.unwrap();
-    assert_eq!(r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap(), None);
+    assert_eq!(
+        r.ensure_booked_watch(RES, "beverage", "B", "Item B")
+            .await
+            .unwrap(),
+        None
+    );
     assert!(active_watch(&r, "B").await.is_none());
 }
 
@@ -158,8 +201,17 @@ async fn pre_launch_inactive_watch_comes_back() {
     let Some((r, url)) = repo().await else { return };
     let id = r.upsert_watched(RES, "beverage", "B", None).await.unwrap();
     // Removed before this feature shipped: inactive, no dismissal recorded.
-    raw_exec(&url, &format!("UPDATE products_watched SET active = FALSE WHERE id = {id}")).await;
-    assert_eq!(r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap(), Some(id));
+    raw_exec(
+        &url,
+        &format!("UPDATE products_watched SET active = FALSE WHERE id = {id}"),
+    )
+    .await;
+    assert_eq!(
+        r.ensure_booked_watch(RES, "beverage", "B", "Item B")
+            .await
+            .unwrap(),
+        Some(id)
+    );
     assert!(active_watch(&r, "B").await.unwrap().alert_on_paid);
 }
 
@@ -169,13 +221,20 @@ async fn readding_after_dismissal_clears_it() {
     let id = r.upsert_watched(RES, "beverage", "B", None).await.unwrap();
     r.deactivate_watched(id).await.unwrap();
     r.upsert_watched(RES, "beverage", "B", None).await.unwrap();
-    assert_eq!(r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap(), Some(id));
+    assert_eq!(
+        r.ensure_booked_watch(RES, "beverage", "B", "Item B")
+            .await
+            .unwrap(),
+        Some(id)
+    );
 }
 
 #[tokio::test]
 async fn release_returns_to_any_drop() {
     let Some((r, _)) = repo().await else { return };
-    r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap();
+    r.ensure_booked_watch(RES, "beverage", "B", "Item B")
+        .await
+        .unwrap();
     r.release_booked_watch(RES, "B").await.unwrap();
     let w = active_watch(&r, "B").await.unwrap();
     assert!(!w.alert_on_paid);
@@ -186,8 +245,14 @@ async fn release_returns_to_any_drop() {
 #[tokio::test]
 async fn release_leaves_manual_alert_alone() {
     let Some((r, _)) = repo().await else { return };
-    let id = r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap().unwrap();
-    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0)).await.unwrap();
+    let id = r
+        .ensure_booked_watch(RES, "beverage", "B", "Item B")
+        .await
+        .unwrap()
+        .unwrap();
+    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0))
+        .await
+        .unwrap();
     r.release_booked_watch(RES, "B").await.unwrap();
     let w = active_watch(&r, "B").await.unwrap();
     assert_eq!(w.alert_mode, AlertMode::BelowThreshold);
@@ -197,8 +262,14 @@ async fn release_leaves_manual_alert_alone() {
 #[tokio::test]
 async fn manual_alert_clears_paid() {
     let Some((r, _)) = repo().await else { return };
-    let id = r.ensure_booked_watch(RES, "beverage", "B", "Item B").await.unwrap().unwrap();
-    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0)).await.unwrap();
+    let id = r
+        .ensure_booked_watch(RES, "beverage", "B", "Item B")
+        .await
+        .unwrap()
+        .unwrap();
+    r.set_watch_alert(id, AlertMode::BelowThreshold, Some(68.0))
+        .await
+        .unwrap();
     assert!(!active_watch(&r, "B").await.unwrap().alert_on_paid);
     r.set_watch_alert_on_paid(id).await.unwrap();
     assert!(active_watch(&r, "B").await.unwrap().alert_on_paid);

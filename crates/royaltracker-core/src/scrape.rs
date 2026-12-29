@@ -1,8 +1,8 @@
-use chrono::{NaiveDate, Utc};
 use crate::princess::PrincessPriceCache;
+use chrono::{NaiveDate, Utc};
 use royaltracker_api::princess::PrincessGuestClient;
 use royaltracker_api::{CruiseClient, ProductPrice};
-use royaltracker_notify::{NotifyTarget, Notifier, PaidComparison, PriceDropAlert, TextAlert};
+use royaltracker_notify::{Notifier, NotifyTarget, PaidComparison, PriceDropAlert, TextAlert};
 use royaltracker_storage::{CatalogEntry, PriceRepo};
 use royaltracker_types::{
     format_money, BookedItem, Booking, Brand, Diff, PaidUnit, PriceSnapshot, WatchedProduct,
@@ -41,7 +41,8 @@ fn paid_decision(
     if !fresh {
         return PaidDecision::Skip;
     }
-    let Some(total) = today_total(item, current.adult_promo_price, current.child_promo_price) else {
+    let Some(total) = today_total(item, current.adult_promo_price, current.child_promo_price)
+    else {
         return PaidDecision::Skip;
     };
     if should_alert_below_paid(item, total) {
@@ -159,7 +160,10 @@ pub async fn run_scrape_cycle(
     let mut stock_alerts_sent = 0;
     let (watched, skipped_departed) = watches_to_price(watched, bookings_by_res, today);
     if skipped_departed > 0 {
-        info!(skipped_departed, "skipping watches on bookings that have sailed");
+        info!(
+            skipped_departed,
+            "skipping watches on bookings that have sailed"
+        );
     }
 
     // Pre-load the catalog cache so diff messages can include MSRP. Keyed by
@@ -173,14 +177,14 @@ pub async fn run_scrape_cycle(
         if loaded_reservations.insert(w.reservation_id.clone()) {
             if let Ok(entries) = repo.list_catalog_by_reservation(&w.reservation_id).await {
                 for e in entries {
-                    catalog_index
-                        .insert((e.reservation_id.clone(), e.product_code.clone()), e);
+                    catalog_index.insert((e.reservation_id.clone(), e.product_code.clone()), e);
                 }
             }
             match repo.list_booked_items(&w.reservation_id).await {
                 Ok(items) => {
                     for it in items {
-                        booked_index.insert((it.reservation_id.clone(), it.product_code.clone()), it);
+                        booked_index
+                            .insert((it.reservation_id.clone(), it.product_code.clone()), it);
                     }
                 }
                 Err(e) => warn!(error = %e, "list_booked_items failed"),
@@ -212,7 +216,10 @@ pub async fn run_scrape_cycle(
                 continue;
             };
             let Some(voyage) = booking.voyage_code.as_deref() else {
-                warn!(watched_id = w.id, "Princess booking has no voyage_code; skipping");
+                warn!(
+                    watched_id = w.id,
+                    "Princess booking has no voyage_code; skipping"
+                );
                 continue;
             };
             let currency = booking.currency.as_deref().unwrap_or("USD");
@@ -298,9 +305,16 @@ pub async fn run_scrape_cycle(
             });
             let (headline, text) = stock_alert_text(&alert, &label, &itinerary, price.as_deref());
             info!(watched_id = w.id, %headline, "stock alert");
-            let text_alert = TextAlert { title: &headline, body: &text, manage_url: None };
+            let text_alert = TextAlert {
+                title: &headline,
+                body: &text,
+                manage_url: None,
+            };
             for chat_id in subscribers(repo, &mut subscribers_cache, &w.reservation_id).await {
-                match notifier.notify_text(&NotifyTarget::Telegram { chat_id }, &text_alert).await {
+                match notifier
+                    .notify_text(&NotifyTarget::Telegram { chat_id }, &text_alert)
+                    .await
+                {
                     Ok(()) => stock_alerts_sent += 1,
                     Err(e) => warn!(error = %e, chat_id, "stock alert send failed"),
                 }
@@ -312,7 +326,11 @@ pub async fn run_scrape_cycle(
             (PaidDecision::Skip, _) => continue,
             (PaidDecision::Alert { total }, Some(item)) => (
                 Diff::from_prices(w.id, item.paid_total, total),
-                Some((item, total, paid_strings(item, total, booking.nights, booking.currency.as_deref()))),
+                Some((
+                    item,
+                    total,
+                    paid_strings(item, total, booking.nights, booking.currency.as_deref()),
+                )),
             ),
             _ => match detect_diff(w, previous.as_ref(), &current) {
                 Some(d) => (d, None),
@@ -468,7 +486,6 @@ fn itinerary_label(b: &Booking) -> String {
     s
 }
 
-
 /// Remember today's total so the next "cheaper than you paid" alert needs a
 /// further drop.
 async fn record_paid_alert(repo: &dyn PriceRepo, item: &BookedItem, total: f64) {
@@ -572,7 +589,10 @@ mod tests {
         b.brand = Brand::Royal;
         b.ship_code = "ST".into();
         b.stateroom = Some("9434".into());
-        assert!(itinerary_label(&b).ends_with("· cabin 9434 · deck 9"), "a numbered deck wins");
+        assert!(
+            itinerary_label(&b).ends_with("· cabin 9434 · deck 9"),
+            "a numbered deck wins"
+        );
     }
 
     #[test]
@@ -582,7 +602,11 @@ mod tests {
         b.assigned_stateroom = Some("9434".into());
         assert!(itinerary_label(&b).ends_with("· cabin 9434 (assigned) · deck 9"));
         b.assigned_hidden_since = NaiveDate::from_ymd_opt(2026, 11, 4);
-        assert!(itinerary_label(&b).ends_with("· cabin 9434? · deck 9"), "{}", itinerary_label(&b));
+        assert!(
+            itinerary_label(&b).ends_with("· cabin 9434? · deck 9"),
+            "{}",
+            itinerary_label(&b)
+        );
     }
 }
 
@@ -636,9 +660,18 @@ mod paid_tests {
     fn paid_decision_rules() {
         let item = booked(None);
         let now = snap(Some(68.99));
-        assert_eq!(paid_decision(&watch(false), Some(&item), true, &now), PaidDecision::Regular);
-        assert_eq!(paid_decision(&watch(true), None, true, &now), PaidDecision::Regular);
-        assert_eq!(paid_decision(&watch(true), Some(&item), false, &now), PaidDecision::Skip);
+        assert_eq!(
+            paid_decision(&watch(false), Some(&item), true, &now),
+            PaidDecision::Regular
+        );
+        assert_eq!(
+            paid_decision(&watch(true), None, true, &now),
+            PaidDecision::Regular
+        );
+        assert_eq!(
+            paid_decision(&watch(true), Some(&item), false, &now),
+            PaidDecision::Skip
+        );
         assert_eq!(
             paid_decision(&watch(true), Some(&item), true, &now),
             PaidDecision::Alert { total: 137.98 }
@@ -647,7 +680,10 @@ mod paid_tests {
             paid_decision(&watch(true), Some(&booked(Some(137.98))), true, &now),
             PaidDecision::Skip
         );
-        assert_eq!(paid_decision(&watch(true), Some(&item), true, &snap(None)), PaidDecision::Skip);
+        assert_eq!(
+            paid_decision(&watch(true), Some(&item), true, &snap(None)),
+            PaidDecision::Skip
+        );
     }
 
     #[test]
@@ -661,8 +697,15 @@ mod paid_tests {
         assert_eq!(s.savings_label, "$56.00");
         assert_eq!(s.breakdown.as_deref(), Some("2 guests × 7 days × $4.00"));
 
-        let pair = BookedItem { paid_total: 145.98, paid_each: None, ..booked(None) };
+        let pair = BookedItem {
+            paid_total: 145.98,
+            paid_each: None,
+            ..booked(None)
+        };
         let s = paid_strings(&pair, 137.98, Some(7), None);
-        assert_eq!((s.now_label.as_str(), s.paid_label.as_str(), s.group), ("$137.98", "$145.98", Some(2)));
+        assert_eq!(
+            (s.now_label.as_str(), s.paid_label.as_str(), s.group),
+            ("$137.98", "$145.98", Some(2))
+        );
     }
 }

@@ -24,7 +24,9 @@ enum Command {
     Start,
     #[command(description = "show this help")]
     Help,
-    #[command(description = "link a cruise line account (Royal Caribbean & Celebrity, or Princess)")]
+    #[command(
+        description = "link a cruise line account (Royal Caribbean & Celebrity, or Princess)"
+    )]
     Register,
     #[command(description = "list or remove your linked cruise accounts")]
     Accounts,
@@ -49,19 +51,25 @@ enum DialogueState {
     #[default]
     Idle,
     AwaitingLine,
-    AwaitingLogin { line: CruiseLine },
-    AwaitingPassword { line: CruiseLine, login: String },
+    AwaitingLogin {
+        line: CruiseLine,
+    },
+    AwaitingPassword {
+        line: CruiseLine,
+        login: String,
+    },
 }
 
 /// Cruise lines offered for linking.
 const ENABLED_LINES: &[CruiseLine] = &[CruiseLine::Rcg, CruiseLine::Princess];
 
 fn line_keyboard(lines: &[CruiseLine]) -> InlineKeyboardMarkup {
-    InlineKeyboardMarkup::new(
-        lines
-            .iter()
-            .map(|l| [InlineKeyboardButton::callback(l.label(), format!("line:{l}"))]),
-    )
+    InlineKeyboardMarkup::new(lines.iter().map(|l| {
+        [InlineKeyboardButton::callback(
+            l.label(),
+            format!("line:{l}"),
+        )]
+    }))
 }
 
 type Dialog = Dialogue<DialogueState, InMemStorage<DialogueState>>;
@@ -77,7 +85,9 @@ struct AppState {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .with_target(false)
         .init();
 
@@ -85,9 +95,8 @@ async fn main() -> Result<()> {
     let repo = Arc::new(connect(&cfg.database_url).await.context("db connect")?);
     repo.migrate().await.context("db migrate")?;
 
-    let cipher = Arc::new(
-        Cipher::from_base64(&cfg.encryption_key_b64).context("encryption_key_b64")?,
-    );
+    let cipher =
+        Arc::new(Cipher::from_base64(&cfg.encryption_key_b64).context("encryption_key_b64")?);
 
     let app = AppState {
         repo: repo.clone(),
@@ -138,11 +147,8 @@ async fn main() -> Result<()> {
         princess: princess.clone(),
         princess_extras: princess_extras.clone(),
     };
-    let web_addr: std::net::SocketAddr = cfg
-        .web
-        .bind_addr
-        .parse()
-        .context("web.bind_addr parse")?;
+    let web_addr: std::net::SocketAddr =
+        cfg.web.bind_addr.parse().context("web.bind_addr parse")?;
 
     // Mount the no-login public tier alongside the authed Mini App. The public
     // client egresses from this pod's (home) IP for live seed-on-lookup fetches.
@@ -164,7 +170,11 @@ async fn main() -> Result<()> {
             // Identity (subscribe/manage) is optional — read-only lookup works
             // without it. Enabled only when public.enabled + turnstile + device key.
             let identity = cfg.public.as_ref().filter(|p| p.enabled).and_then(|p| {
-                match (&p.turnstile_secret, &p.turnstile_site_key, &p.device_cookie_key_b64) {
+                match (
+                    &p.turnstile_secret,
+                    &p.turnstile_site_key,
+                    &p.device_cookie_key_b64,
+                ) {
                     (Some(secret), Some(site), Some(key_b64)) => {
                         let vapid = cfg
                             .notify
@@ -178,12 +188,16 @@ async fn main() -> Result<()> {
                             vapid,
                         );
                         if id.is_none() {
-                            tracing::warn!("public.device_cookie_key_b64 invalid; subscribe disabled");
+                            tracing::warn!(
+                                "public.device_cookie_key_b64 invalid; subscribe disabled"
+                            );
                         }
                         id
                     }
                     _ => {
-                        tracing::warn!("public.enabled but turnstile/device key missing; subscribe disabled");
+                        tracing::warn!(
+                            "public.enabled but turnstile/device key missing; subscribe disabled"
+                        );
                         None
                     }
                 }
@@ -192,7 +206,11 @@ async fn main() -> Result<()> {
             // Prod hardening: the public router can use a separate least-privilege
             // DB role (walled off from credential tables). Falls back to the main
             // pool in dev / when unset.
-            let public_repo = match cfg.public.as_ref().and_then(|p| p.public_database_url.clone()) {
+            let public_repo = match cfg
+                .public
+                .as_ref()
+                .and_then(|p| p.public_database_url.clone())
+            {
                 Some(url) => match connect(&url).await {
                     Ok(r) => {
                         tracing::info!("public tier using least-privilege DB pool");
@@ -214,7 +232,10 @@ async fn main() -> Result<()> {
                 identity,
             };
             app_router = app_router.merge(royaltracker_web::public_router(public_state));
-            tracing::info!(subscribe = subscribe_on, "public no-login tier mounted at /p");
+            tracing::info!(
+                subscribe = subscribe_on,
+                "public no-login tier mounted at /p"
+            );
         }
         Err(e) => tracing::warn!(error = %e, "could not build public client; /p disabled"),
     }
@@ -315,10 +336,9 @@ async fn on_command(
 
 fn open_dashboard_keyboard(url: &str) -> InlineKeyboardMarkup {
     let btn = match url::Url::parse(url) {
-        Ok(parsed) => InlineKeyboardButton::web_app(
-            "🛳️ Open dashboard",
-            WebAppInfo { url: parsed },
-        ),
+        Ok(parsed) => {
+            InlineKeyboardButton::web_app("🛳️ Open dashboard", WebAppInfo { url: parsed })
+        }
         Err(_) => InlineKeyboardButton::callback("Dashboard URL not configured", "noop"),
     };
     InlineKeyboardMarkup::new([[btn]])
@@ -348,8 +368,11 @@ async fn on_message(
         }
         DialogueState::AwaitingLogin { line } => {
             if line == CruiseLine::Rcg && !text.contains('@') {
-                bot.send_message(msg.chat.id, "That doesn't look like an email. Try again, or /cancel.")
-                    .await?;
+                bot.send_message(
+                    msg.chat.id,
+                    "That doesn't look like an email. Try again, or /cancel.",
+                )
+                .await?;
                 return Ok(());
             }
             dialog
@@ -387,7 +410,8 @@ async fn link_account(
     let (nonce, ct) = match app.cipher.encrypt(password.as_bytes()) {
         Ok(p) => p,
         Err(e) => {
-            bot.send_message(chat, format!("encryption error: {e}")).await?;
+            bot.send_message(chat, format!("encryption error: {e}"))
+                .await?;
             return Ok(());
         }
     };
@@ -401,7 +425,8 @@ async fn link_account(
     {
         Ok(id) => id,
         Err(e) => {
-            bot.send_message(chat, format!("storage error: {e}")).await?;
+            bot.send_message(chat, format!("storage error: {e}"))
+                .await?;
             return Ok(());
         }
     };
@@ -418,7 +443,8 @@ async fn link_account(
     {
         Ok(id) => id,
         Err(e) => {
-            bot.send_message(chat, format!("storage error: {e}")).await?;
+            bot.send_message(chat, format!("storage error: {e}"))
+                .await?;
             return Ok(());
         }
     };
@@ -489,7 +515,10 @@ async fn on_callback(
                 .await?;
             return Ok(());
         }
-        dialog.update(DialogueState::AwaitingLogin { line }).await.ok();
+        dialog
+            .update(DialogueState::AwaitingLogin { line })
+            .await
+            .ok();
         let prompt = match line {
             CruiseLine::Rcg => "What's your account email address?",
             CruiseLine::Princess => "What's your Princess account login?",
@@ -516,7 +545,11 @@ async fn on_callback(
 
 async fn user_accounts(app: &AppState, chat: ChatId) -> Vec<CruiseAccount> {
     match app.repo.get_user_by_chat_id(chat.0).await {
-        Ok(Some(user)) => app.repo.list_cruise_accounts(user.id).await.unwrap_or_default(),
+        Ok(Some(user)) => app
+            .repo
+            .list_cruise_accounts(user.id)
+            .await
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -551,20 +584,29 @@ async fn handle_accounts(
     Ok(())
 }
 
-async fn handle_test(bot: &Bot, msg: &Message, app: &AppState) -> Result<(), teloxide::RequestError> {
+async fn handle_test(
+    bot: &Bot,
+    msg: &Message,
+    app: &AppState,
+) -> Result<(), teloxide::RequestError> {
     let chat_id = msg.chat.id;
     let accounts = user_accounts(app, chat_id).await;
     if accounts.is_empty() {
-        bot.send_message(chat_id, "Not registered — use /register first.").await?;
+        bot.send_message(chat_id, "Not registered — use /register first.")
+            .await?;
         return Ok(());
     }
     for a in &accounts {
         let outcome = test_account(app, a).await;
         let err_text = outcome.as_ref().err().map(|e| e.to_string());
-        app.repo.record_login_outcome(a.id, err_text.as_deref()).await.ok();
+        app.repo
+            .record_login_outcome(a.id, err_text.as_deref())
+            .await
+            .ok();
         match outcome {
             Ok(_) => {
-                bot.send_message(chat_id, format!("✅ {} login OK.", a.line.label())).await?;
+                bot.send_message(chat_id, format!("✅ {} login OK.", a.line.label()))
+                    .await?;
             }
             Err(e) => {
                 bot.send_message(chat_id, format!("❌ {} login failed: {e}", a.line.label()))
@@ -617,7 +659,6 @@ async fn test_login(
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

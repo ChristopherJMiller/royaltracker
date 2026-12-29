@@ -1,12 +1,12 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use royaltracker_storage::{CatalogEntry, DeckPlan, HistoryPoint, PriceRepo};
-use royaltracker_core::booked::{paid_label, paid_status, today_total, PaidStatus};
-use royaltracker_types::{format_money, AlertMode, BookedItem, Booking, PriceSnapshot, Stock};
-use std::collections::HashMap;
 use chrono::Utc;
+use royaltracker_core::booked::{paid_label, paid_status, today_total, PaidStatus};
+use royaltracker_storage::{CatalogEntry, DeckPlan, HistoryPoint, PriceRepo};
+use royaltracker_types::{format_money, AlertMode, BookedItem, Booking, PriceSnapshot, Stock};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth::{AuthedUser, TgAuthOnly};
@@ -59,8 +59,12 @@ fn decrypt_password(s: &AppState, acct: &CruiseAccount) -> Result<String, ApiErr
         .cipher
         .decrypt(&acct.password_nonce, &acct.password_ct)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("decrypt: {e}")))?;
-    String::from_utf8(pw_bytes)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("password not utf8: {e}")))
+    String::from_utf8(pw_bytes).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("password not utf8: {e}"),
+        )
+    })
 }
 
 #[derive(Serialize)]
@@ -94,10 +98,12 @@ pub async fn register(
     let login = body.login.trim().to_string();
     validate_register(body.cruise_line, &login, &body.password)?;
 
-    let (nonce, ct) = s
-        .cipher
-        .encrypt(body.password.as_bytes())
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("encryption: {e}")))?;
+    let (nonce, ct) = s.cipher.encrypt(body.password.as_bytes()).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("encryption: {e}"),
+        )
+    })?;
 
     let user_id = s
         .repo
@@ -123,7 +129,10 @@ pub async fn register(
         .get_user_by_chat_id(auth.tg.id)
         .await
         .map_err(db_err)?
-        .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "user vanished post-upsert".into()))?;
+        .ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "user vanished post-upsert".into(),
+        ))?;
     let account = s
         .repo
         .list_cruise_accounts(user_id)
@@ -131,7 +140,10 @@ pub async fn register(
         .map_err(db_err)?
         .into_iter()
         .find(|a| a.line == body.cruise_line)
-        .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "account vanished post-upsert".into()))?;
+        .ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "account vanished post-upsert".into(),
+        ))?;
 
     let report = royaltracker_core::discover_account(
         s.repo.as_ref(),
@@ -146,7 +158,12 @@ pub async fn register(
     .report;
 
     let login_ok = report.logins_ok > 0;
-    let message = register_message(body.cruise_line, report.persisted, report.logins_ok, &report.errors);
+    let message = register_message(
+        body.cruise_line,
+        report.persisted,
+        report.logins_ok,
+        &report.errors,
+    );
 
     Ok(Json(RegisterResponse {
         login_ok,
@@ -277,7 +294,9 @@ pub async fn refresh_catalog(
         )
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, format!("catalog: {e}")))?;
-        return Ok(Json(CatalogRefreshResponse { products_persisted: persisted }));
+        return Ok(Json(CatalogRefreshResponse {
+            products_persisted: persisted,
+        }));
     }
     // GraphQL endpoint is anonymous (appkey only), so we don't need the user's
     // credentials at all. Build a client with the booking's brand.
@@ -290,9 +309,10 @@ pub async fn refresh_catalog(
     let client = CruiseClient::new(api_cfg)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")))?;
 
-    let persisted = royaltracker_core::refresh_catalog_for_booking(&client, s.repo.as_ref(), &booking)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("catalog: {e}")))?;
+    let persisted =
+        royaltracker_core::refresh_catalog_for_booking(&client, s.repo.as_ref(), &booking)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("catalog: {e}")))?;
 
     Ok(Json(CatalogRefreshResponse {
         products_persisted: persisted,
@@ -385,7 +405,11 @@ async fn current_bookings_for(
     user_id: i64,
     today: chrono::NaiveDate,
 ) -> Result<Vec<royaltracker_types::Booking>, ApiError> {
-    let mut mine = s.repo.list_bookings_for_user(user_id).await.map_err(db_err)?;
+    let mut mine = s
+        .repo
+        .list_bookings_for_user(user_id)
+        .await
+        .map_err(db_err)?;
     mine.retain(|b| !b.has_ended(today));
     Ok(mine)
 }
@@ -582,7 +606,10 @@ fn booked_dto(
         None => ("unknown", None),
         Some(PaidStatus::Cheaper { savings }) => {
             let money = format_money(savings, currency);
-            ("cheaper", Some(money.strip_suffix(".00").unwrap_or(&money).to_string()))
+            (
+                "cheaper",
+                Some(money.strip_suffix(".00").unwrap_or(&money).to_string()),
+            )
         }
         Some(PaidStatus::Same) => ("same", None),
         Some(PaidStatus::PaidLess) => ("paid_less", None),
@@ -614,16 +641,29 @@ pub async fn list_watched(
             continue;
         };
         if !booked_by_res.contains_key(&w.reservation_id) {
-            let items = s.repo.list_booked_items(&w.reservation_id).await.map_err(db_err)?;
+            let items = s
+                .repo
+                .list_booked_items(&w.reservation_id)
+                .await
+                .map_err(db_err)?;
             booked_by_res.insert(w.reservation_id.clone(), items);
         }
         let latest = s.repo.latest_snapshot(w.id).await.map_err(db_err)?;
         let booked = booked_by_res[&w.reservation_id]
             .iter()
             .find(|i| i.product_code == w.product_code)
-            .map(|i| booked_dto(i, latest.as_ref(), booking.nights, booking.currency.as_deref()));
+            .map(|i| {
+                booked_dto(
+                    i,
+                    latest.as_ref(),
+                    booking.nights,
+                    booking.currency.as_deref(),
+                )
+            });
         let latest_price = latest.as_ref().and_then(|s| s.adult_promo_price);
-        let stock = latest.as_ref().and_then(|s| Stock::from_raw(&s.raw_response));
+        let stock = latest
+            .as_ref()
+            .and_then(|s| Stock::from_raw(&s.raw_response));
         let latest_fetched_at = latest.map(|s| s.fetched_at);
         out.push(WatchedDto {
             id: w.id,
@@ -697,7 +737,11 @@ pub async fn add_watched(
     // would dump a stale catalog price into the history.
     let already_has_snapshot = s.repo.latest_snapshot(id).await.map_err(db_err)?.is_some();
     if !already_has_snapshot {
-        if let Ok(entries) = s.repo.list_catalog_by_reservation(&body.reservation_id).await {
+        if let Ok(entries) = s
+            .repo
+            .list_catalog_by_reservation(&body.reservation_id)
+            .await
+        {
             if let Some(entry) = entries
                 .into_iter()
                 .find(|e| e.product_code == body.product_code)
@@ -761,7 +805,10 @@ pub async fn set_alert(
             .iter()
             .any(|i| i.product_code == w.product_code);
         if !booked {
-            return Err((StatusCode::BAD_REQUEST, "nothing booked for this item".into()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "nothing booked for this item".into(),
+            ));
         }
         s.repo.set_watch_alert_on_paid(id).await.map_err(db_err)?;
         return Ok(StatusCode::NO_CONTENT);
@@ -868,7 +915,12 @@ pub async fn deck_plan(
     );
 
     // Deck plans never change, so a cached URL is authoritative.
-    if let Some(dp) = s.repo.get_deck_plan(brand, &q.ship, q.deck).await.map_err(db_err)? {
+    if let Some(dp) = s
+        .repo
+        .get_deck_plan(brand, &q.ship, q.deck)
+        .await
+        .map_err(db_err)?
+    {
         return Ok(Json(DeckPlanResponse {
             image_url: dp.image_url,
             source_url,
@@ -908,10 +960,18 @@ pub async fn deck_plan(
 }
 
 /// User-facing message for a completed register/discovery run.
-fn register_message(line: CruiseLine, persisted: usize, logins_ok: usize, errors: &[String]) -> String {
+fn register_message(
+    line: CruiseLine,
+    persisted: usize,
+    logins_ok: usize,
+    errors: &[String],
+) -> String {
     let plural = if persisted == 1 { "" } else { "s" };
     if line == CruiseLine::Princess {
-        if errors.iter().any(|e| e == royaltracker_core::PRINCESS_NO_BOOKING_MSG) {
+        if errors
+            .iter()
+            .any(|e| e == royaltracker_core::PRINCESS_NO_BOOKING_MSG)
+        {
             return royaltracker_core::PRINCESS_NO_BOOKING_MSG.to_string();
         }
         if logins_ok > 0 && errors.is_empty() {
@@ -958,11 +1018,29 @@ mod tests {
 
     #[test]
     fn register_message_per_line() {
-        let m = |l, p, ok, e: &[&str]| register_message(l, p, ok, &e.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(m(CruiseLine::Rcg, 2, 2, &[]), "Linked. Discovered 2 bookings across 2 brands.");
-        assert_eq!(m(CruiseLine::Princess, 1, 1, &[]), "Linked. Discovered 1 booking.");
+        let m = |l, p, ok, e: &[&str]| {
+            register_message(
+                l,
+                p,
+                ok,
+                &e.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+        };
         assert_eq!(
-            m(CruiseLine::Princess, 0, 1, &[royaltracker_core::PRINCESS_NO_BOOKING_MSG]),
+            m(CruiseLine::Rcg, 2, 2, &[]),
+            "Linked. Discovered 2 bookings across 2 brands."
+        );
+        assert_eq!(
+            m(CruiseLine::Princess, 1, 1, &[]),
+            "Linked. Discovered 1 booking."
+        );
+        assert_eq!(
+            m(
+                CruiseLine::Princess,
+                0,
+                1,
+                &[royaltracker_core::PRINCESS_NO_BOOKING_MSG]
+            ),
             royaltracker_core::PRINCESS_NO_BOOKING_MSG
         );
         assert!(m(CruiseLine::Princess, 0, 0, &["bad"]).starts_with("Credentials saved"));
@@ -992,7 +1070,8 @@ mod tests {
         assert_eq!(b.cruise_line, CruiseLine::Rcg);
         assert_eq!(b.login, "a@b.c");
         let b: RegisterBody =
-            serde_json::from_str(r#"{"cruise_line":"princess","login":"X","password":"p"}"#).unwrap();
+            serde_json::from_str(r#"{"cruise_line":"princess","login":"X","password":"p"}"#)
+                .unwrap();
         assert_eq!(b.cruise_line, CruiseLine::Princess);
     }
 }
@@ -1054,7 +1133,10 @@ mod booked_tests {
 
     #[test]
     fn same_and_paid_less() {
-        assert_eq!(booked_dto(&item(), Some(&snap(72.99)), Some(7), None).status, "same");
+        assert_eq!(
+            booked_dto(&item(), Some(&snap(72.99)), Some(7), None).status,
+            "same"
+        );
         let d = booked_dto(&item(), Some(&snap(75.0)), Some(7), None);
         assert_eq!(d.status, "paid_less");
         assert_eq!(d.savings_label, None);

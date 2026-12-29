@@ -795,13 +795,19 @@ mod tests {
         assert_eq!(ship_name(Brand::Royal, "SC"), Some("Spectrum of the Seas"));
         assert_eq!(ship_name(Brand::Royal, "OY"), Some("Odyssey of the Seas"));
         assert_eq!(ship_name(Brand::Royal, "VI"), Some("Vision of the Seas"));
-        assert_eq!(ship_name(Brand::Royal, "ID"), Some("Independence of the Seas"));
+        assert_eq!(
+            ship_name(Brand::Royal, "ID"),
+            Some("Independence of the Seas")
+        );
         assert_eq!(ship_name(Brand::Royal, "LE"), Some("Legend of the Seas"));
         assert_eq!(ship_name(Brand::Celebrity, "SM"), Some("Celebrity Summit"));
         assert_eq!(ship_name(Brand::Celebrity, "EG"), Some("Celebrity Edge"));
         assert_eq!(ship_name(Brand::Celebrity, "BY"), Some("Celebrity Beyond"));
         assert_eq!(ship_name(Brand::Celebrity, "AT"), Some("Celebrity Ascent"));
-        assert_eq!(ship_name(Brand::Celebrity, "ML"), Some("Celebrity Millennium"));
+        assert_eq!(
+            ship_name(Brand::Celebrity, "ML"),
+            Some("Celebrity Millennium")
+        );
         // Codes that return no voyages are gone.
         for (brand, code) in [
             (Brand::Royal, "EP"),
@@ -869,7 +875,12 @@ mod tests {
         assert!(cabin_location(Brand::Princess, "XP", "D123", None).is_none());
         assert!(cabin_location(Brand::Princess, "XP", "9434", None).is_none());
         // RCG ignores the deck name and reads the number.
-        assert_eq!(cabin_location(Brand::Royal, "WN", "9434", Some("Dolphin")).unwrap().deck, 9);
+        assert_eq!(
+            cabin_location(Brand::Royal, "WN", "9434", Some("Dolphin"))
+                .unwrap()
+                .deck,
+            9
+        );
     }
 
     fn booking_sailing(sail: (i32, u32, u32), nights: Option<i32>) -> Booking {
@@ -897,7 +908,10 @@ mod tests {
         let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day).unwrap();
         let b = booking_sailing((2027, 2, 7), Some(7));
         assert!(!b.has_departed(d(2, 6)));
-        assert!(b.has_departed(d(2, 7)), "sail day itself is too late to buy add-ons");
+        assert!(
+            b.has_departed(d(2, 7)),
+            "sail day itself is too late to buy add-ons"
+        );
         assert!(b.has_departed(d(2, 10)));
     }
 
@@ -914,7 +928,10 @@ mod tests {
         let negative = booking_sailing((2027, 2, 7), Some(-3));
         assert!(negative.has_ended(d(2, 8)), "nonsense nights count as zero");
         let absurd = booking_sailing((2027, 2, 7), Some(i32::MAX));
-        assert!(!absurd.has_ended(d(2, 8)), "an overflowing length doesn't panic");
+        assert!(
+            !absurd.has_ended(d(2, 8)),
+            "an overflowing length doesn't panic"
+        );
     }
 
     #[test]
@@ -940,7 +957,9 @@ mod tests {
         let s = format!("{a:?}");
         assert!(s.contains("<redacted>"));
         assert!(s.contains("me@example.com"));
-        for needle in ["222", "173", "202", "254", "187", "211", "199", "190", "239"] {
+        for needle in [
+            "222", "173", "202", "254", "187", "211", "199", "190", "239",
+        ] {
             assert!(!s.contains(needle), "leaked byte {needle}: {s}");
         }
     }

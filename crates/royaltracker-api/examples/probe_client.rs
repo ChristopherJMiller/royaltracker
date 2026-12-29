@@ -17,8 +17,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = PublicClient::new(PublicClientConfig::new(ua, pacing))?;
 
     for (brand, ship, sail) in [
-        (Brand::Royal, "OA", "2027-05-07"),   // far, active promos
-        (Brand::Royal, "OA", "2028-01-14"),   // too far, planner not open
+        (Brand::Royal, "OA", "2027-05-07"), // far, active promos
+        (Brand::Royal, "OA", "2028-01-14"), // too far, planner not open
     ] {
         let d = chrono::NaiveDate::parse_from_str(sail, "%Y-%m-%d")?;
         print!("\n== {ship} {sail} == ");

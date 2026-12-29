@@ -59,7 +59,10 @@ impl ProductPrice {
     }
 
     fn pick(raw: serde_json::Value, requested_code: Option<&str>) -> Self {
-        let payload = raw.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+        let payload = raw
+            .get("payload")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         let product_code = payload
             .get("id")
             .and_then(|v| v.as_str())
@@ -78,7 +81,8 @@ impl ProductPrice {
         if let Some(code) = requested_code {
             let prefix = format!("{code}-");
             offerings.retain(|o| {
-                o.id.as_deref().is_some_and(|id| id == code || id.starts_with(&prefix))
+                o.id.as_deref()
+                    .is_some_and(|id| id == code || id.starts_with(&prefix))
             });
         }
 
@@ -175,7 +179,10 @@ mod variant_tests {
 
     #[test]
     fn offering_matches_requested_variant() {
-        assert_eq!(ProductPrice::from_raw_for(raw(), "AAA2").adult_price(), Some(20.0));
+        assert_eq!(
+            ProductPrice::from_raw_for(raw(), "AAA2").adult_price(),
+            Some(20.0)
+        );
     }
 
     #[test]
@@ -185,7 +192,10 @@ mod variant_tests {
             { "id": "33S1", "pricing": { "adultPromotionalPrice": 22.99 } },
             { "id": "33S2", "pricing": { "adultPromotionalPrice": 37.99 } }
         ] } } });
-        assert_eq!(ProductPrice::from_raw_for(raw, "33S2").adult_price(), Some(37.99));
+        assert_eq!(
+            ProductPrice::from_raw_for(raw, "33S2").adult_price(),
+            Some(37.99)
+        );
     }
 
     #[test]

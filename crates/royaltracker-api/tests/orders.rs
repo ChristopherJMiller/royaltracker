@@ -38,7 +38,11 @@ fn summary_includes_others_skips_zero_and_dedupes() {
             {"orderCode": "A", "orderDate": "2026-11-01", "status": "BOOKED", "orderTotals": {"total": 10.0}}
         ]
     }});
-    let codes: Vec<String> = parse_order_summary(&v).unwrap().into_iter().map(|r| r.code).collect();
+    let codes: Vec<String> = parse_order_summary(&v)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.code)
+        .collect();
     assert_eq!(codes, ["A", "B"]);
 }
 
@@ -50,7 +54,10 @@ fn summary_without_my_orders_is_an_error() {
 
 #[test]
 fn package_detail_maps_fields() {
-    let lines = parse_order_detail(&order("ID-5", "2026-11-05"), &fixture("order_detail_package.json"));
+    let lines = parse_order_detail(
+        &order("ID-5", "2026-11-05"),
+        &fixture("order_detail_package.json"),
+    );
     assert_eq!(lines.len(), 2);
     let l = &lines[0];
     assert_eq!(l.order_code, "ID-5");
@@ -69,13 +76,19 @@ fn package_detail_maps_fields() {
 
 #[test]
 fn cancelled_order_yields_nothing() {
-    let lines = parse_order_detail(&order("ID-1", "2026-10-20"), &fixture("order_detail_cancelled.json"));
+    let lines = parse_order_detail(
+        &order("ID-1", "2026-10-20"),
+        &fixture("order_detail_cancelled.json"),
+    );
     assert!(lines.is_empty(), "{lines:?}");
 }
 
 #[test]
 fn per_seat_is_each() {
-    let lines = parse_order_detail(&order("ID-7", "2026-11-06"), &fixture("order_detail_oneoff.json"));
+    let lines = parse_order_detail(
+        &order("ID-7", "2026-11-06"),
+        &fixture("order_detail_oneoff.json"),
+    );
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].product_code, "Y6Y2");
     assert_eq!(lines[0].category_prefix, "shorex");
@@ -85,7 +98,10 @@ fn per_seat_is_each() {
 
 #[test]
 fn booked_variant_code_kept() {
-    let lines = parse_order_detail(&order("ID-6", "2026-11-06"), &fixture("order_detail_variant.json"));
+    let lines = parse_order_detail(
+        &order("ID-6", "2026-11-06"),
+        &fixture("order_detail_variant.json"),
+    );
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].product_code, "33S2");
     assert_eq!(lines[0].category_prefix, "internet");
@@ -112,23 +128,39 @@ fn summary(sales_unit: &str) -> Value {
 #[test]
 fn cancelled_and_free_guests_skipped() {
     let v = item(
-        json!([guest("g1", "CANCELLED", 50.0, "ADULT"), guest("g2", "BOOKED", 0.0, "ADULT"), guest("g3", "BOOKED", 50.0, "ADULT")]),
+        json!([
+            guest("g1", "CANCELLED", 50.0, "ADULT"),
+            guest("g2", "BOOKED", 0.0, "ADULT"),
+            guest("g3", "BOOKED", 50.0, "ADULT")
+        ]),
         summary("PER_SEAT"),
     );
     let lines = parse_order_detail(&order("O", "2026-11-01"), &v);
-    assert_eq!(lines.iter().map(|l| l.guest_id.as_str()).collect::<Vec<_>>(), ["g3"]);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| l.guest_id.as_str())
+            .collect::<Vec<_>>(),
+        ["g3"]
+    );
 }
 
 #[test]
 fn cancelled_item_skipped() {
-    let mut v = item(json!([guest("g1", "BOOKED", 50.0, "ADULT")]), summary("PER_SEAT"));
+    let mut v = item(
+        json!([guest("g1", "BOOKED", 50.0, "ADULT")]),
+        summary("PER_SEAT"),
+    );
     v["payload"]["orderHistoryDetailItems"][0]["status"] = json!("CANCELLED");
     assert!(parse_order_detail(&order("O", "2026-11-01"), &v).is_empty());
 }
 
 #[test]
 fn variant_code_falls_back_to_default_variant() {
-    let v = item(json!([guest("g1", "BOOKED", 50.0, "ADULT")]), summary("PER_SEAT"));
+    let v = item(
+        json!([guest("g1", "BOOKED", 50.0, "ADULT")]),
+        summary("PER_SEAT"),
+    );
     let lines = parse_order_detail(&order("O", "2026-11-01"), &v);
     assert_eq!(lines[0].product_code, "VAR1");
 }
@@ -144,14 +176,21 @@ fn sales_unit_mapping() {
         ("perPackage", PaidUnit::Each),
     ] {
         let v = item(json!([guest("g1", "BOOKED", 50.0, "ADULT")]), summary(su));
-        assert_eq!(parse_order_detail(&order("O", "2026-11-01"), &v)[0].unit, unit, "{su}");
+        assert_eq!(
+            parse_order_detail(&order("O", "2026-11-01"), &v)[0].unit,
+            unit,
+            "{su}"
+        );
     }
 }
 
 #[test]
 fn guest_type_mapping() {
     let v = item(
-        json!([guest("g1", "BOOKED", 50.0, "ADULT"), guest("g2", "BOOKED", 50.0, "CHILD")]),
+        json!([
+            guest("g1", "BOOKED", 50.0, "ADULT"),
+            guest("g2", "BOOKED", 50.0, "CHILD")
+        ]),
         summary("PER_SEAT"),
     );
     let lines = parse_order_detail(&order("O", "2026-11-01"), &v);

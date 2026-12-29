@@ -107,11 +107,7 @@ pub fn render_diff(ctx: &DiffContext<'_>) -> String {
         if let Some(msrp_val) = parse_money(msrp_label) {
             if msrp_val > ctx.diff.new_price {
                 let savings_pct = ((msrp_val - ctx.diff.new_price) / msrp_val) * 100.0;
-                let line = format!(
-                    "{}% off MSRP {}",
-                    savings_pct.round() as i64,
-                    msrp_label,
-                );
+                let line = format!("{}% off MSRP {}", savings_pct.round() as i64, msrp_label,);
                 text.push('\n');
                 text.push_str(&escape_md_v2(&line));
             }
@@ -121,7 +117,11 @@ pub fn render_diff(ctx: &DiffContext<'_>) -> String {
     text
 }
 
-pub async fn send_diff(bot: &Bot, chat_id: i64, ctx: &DiffContext<'_>) -> Result<(), TelegramError> {
+pub async fn send_diff(
+    bot: &Bot,
+    chat_id: i64,
+    ctx: &DiffContext<'_>,
+) -> Result<(), TelegramError> {
     let text = render_diff(ctx);
     bot.send_message(ChatId(chat_id), text)
         .parse_mode(ParseMode::MarkdownV2)
@@ -129,7 +129,11 @@ pub async fn send_diff(bot: &Bot, chat_id: i64, ctx: &DiffContext<'_>) -> Result
     Ok(())
 }
 
-pub async fn send_text(bot: &Bot, chat_id: i64, text: impl Into<String>) -> Result<(), TelegramError> {
+pub async fn send_text(
+    bot: &Bot,
+    chat_id: i64,
+    text: impl Into<String>,
+) -> Result<(), TelegramError> {
     bot.send_message(ChatId(chat_id), text.into()).await?;
     Ok(())
 }
@@ -152,8 +156,23 @@ fn escape_md_v2(s: &str) -> String {
     for c in s.chars() {
         if matches!(
             c,
-            '_' | '*' | '[' | ']' | '(' | ')' | '~' | '`' | '>' | '#'
-                | '+' | '-' | '=' | '|' | '{' | '}' | '.' | '!'
+            '_' | '*'
+                | '['
+                | ']'
+                | '('
+                | ')'
+                | '~'
+                | '`'
+                | '>'
+                | '#'
+                | '+'
+                | '-'
+                | '='
+                | '|'
+                | '{'
+                | '}'
+                | '.'
+                | '!'
                 | '\\'
         ) {
             out.push('\\');
@@ -175,7 +194,14 @@ mod tests {
         savings: &'a str,
         breakdown: Option<&'a str>,
     ) -> PaidComparison<'a> {
-        PaidComparison { now_label: now, paid_label: paid, unit, group, savings_label: savings, breakdown }
+        PaidComparison {
+            now_label: now,
+            paid_label: paid,
+            unit,
+            group,
+            savings_label: savings,
+            breakdown,
+        }
     }
 
     #[test]
@@ -183,7 +209,14 @@ mod tests {
         let d = Diff::from_prices(1, 145.98, 137.98);
         let text = render_diff(&DiffContext {
             itinerary: Some("Harmony of the Seas · 7 nights · Mar 14, 2027"),
-            paid: Some(paid("$68.99", "$72.99", Some("per day"), None, "$56.00", Some("2 guests × 7 days × $4.00"))),
+            paid: Some(paid(
+                "$68.99",
+                "$72.99",
+                Some("per day"),
+                None,
+                "$56.00",
+                Some("2 guests × 7 days × $4.00"),
+            )),
             ..ctx("Deluxe Beverage Package", &d)
         });
         assert_eq!(
@@ -196,7 +229,14 @@ mod tests {
     fn paid_message_unequal_guests() {
         let d = Diff::from_prices(1, 145.98, 137.98);
         let text = render_diff(&DiffContext {
-            paid: Some(paid("$137.98", "$145.98", Some("per day"), Some(2), "$56.00", None)),
+            paid: Some(paid(
+                "$137.98",
+                "$145.98",
+                Some("per day"),
+                Some(2),
+                "$56.00",
+                None,
+            )),
             ..ctx("Deluxe Beverage Package", &d)
         });
         assert!(
@@ -217,7 +257,15 @@ mod tests {
     }
 
     fn ctx<'a>(label: &'a str, diff: &'a Diff) -> DiffContext<'a> {
-        DiffContext { label, diff, msrp_label: None, itinerary: None, currency: None, unit_label: None, paid: None }
+        DiffContext {
+            label,
+            diff,
+            msrp_label: None,
+            itinerary: None,
+            currency: None,
+            unit_label: None,
+            paid: None,
+        }
     }
 
     #[test]
@@ -233,14 +281,20 @@ mod tests {
             "{text}"
         );
         // Empty unit renders as no unit.
-        let blank = render_diff(&DiffContext { unit_label: Some("  "), ..ctx("X", &d) });
+        let blank = render_diff(&DiffContext {
+            unit_label: Some("  "),
+            ..ctx("X", &d)
+        });
         assert_eq!(blank, render_diff(&ctx("X", &d)));
     }
 
     #[test]
     fn aud_drop_renders_currency_code() {
         let d = Diff::from_prices(1, 30.0, 24.94);
-        let text = render_diff(&DiffContext { currency: Some("AUD"), ..ctx("Classic Soda", &d) });
+        let text = render_diff(&DiffContext {
+            currency: Some("AUD"),
+            ..ctx("Classic Soda", &d)
+        });
         assert!(text.contains("AUD 24\\.94"), "{text}");
         assert!(!text.contains("$24"));
     }

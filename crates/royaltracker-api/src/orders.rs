@@ -104,7 +104,10 @@ fn catalog_category(order_category: &str) -> String {
 /// `PER_DAY` / `perDay` → day, `PER_NIGHT` / `perNight` → night, anything else
 /// (`PER_SEAT`, `perPackage`…) is a one-off.
 fn paid_unit(sales_unit: Option<&str>) -> PaidUnit {
-    let s = sales_unit.unwrap_or_default().replace('_', "").to_ascii_lowercase();
+    let s = sales_unit
+        .unwrap_or_default()
+        .replace('_', "")
+        .to_ascii_lowercase();
     match s.as_str() {
         "perday" => PaidUnit::Day,
         "pernight" => PaidUnit::Night,
@@ -119,7 +122,10 @@ pub fn parse_order_detail(order: &OrderRef, v: &Value) -> Vec<OrderLine> {
     if str_at(v, "/payload/status") == Some(CANCELLED) {
         return Vec::new();
     }
-    let Some(items) = v.pointer("/payload/orderHistoryDetailItems").and_then(Value::as_array) else {
+    let Some(items) = v
+        .pointer("/payload/orderHistoryDetailItems")
+        .and_then(Value::as_array)
+    else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -128,15 +134,26 @@ pub fn parse_order_detail(order: &OrderRef, v: &Value) -> Vec<OrderLine> {
             continue;
         }
         let ps = &item["productSummary"];
-        let Some(code) = str_at(ps, "/baseOptions/0/selected/code").or_else(|| str_at(ps, "/defaultVariantId"))
+        let Some(code) =
+            str_at(ps, "/baseOptions/0/selected/code").or_else(|| str_at(ps, "/defaultVariantId"))
         else {
             continue;
         };
-        let category = str_at(ps, "/productTypeCategory/id").map(catalog_category).unwrap_or_default();
+        let category = str_at(ps, "/productTypeCategory/id")
+            .map(catalog_category)
+            .unwrap_or_default();
         let unit = paid_unit(str_at(ps, "/salesUnit"));
         let title = str_at(ps, "/title").unwrap_or_default();
-        for g in item.get("guests").and_then(Value::as_array).into_iter().flatten() {
-            let subtotal = g.pointer("/priceDetails/subtotal").and_then(Value::as_f64).unwrap_or(0.0);
+        for g in item
+            .get("guests")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let subtotal = g
+                .pointer("/priceDetails/subtotal")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             if str_at(g, "/orderStatus") == Some(CANCELLED) || subtotal <= 0.0 {
                 continue;
             }
@@ -191,9 +208,20 @@ impl CruiseClient {
         for order in parse_order_summary(&summary)? {
             tokio::time::sleep(gap).await;
             let detail = self
-                .fetch_order_detail(brand, ship_code, sail_wire, &order.code, passenger_id, reservation_id)
+                .fetch_order_detail(
+                    brand,
+                    ship_code,
+                    sail_wire,
+                    &order.code,
+                    passenger_id,
+                    reservation_id,
+                )
                 .await?;
-            if detail.pointer("/payload/orderHistoryDetailItems").and_then(Value::as_array).is_none() {
+            if detail
+                .pointer("/payload/orderHistoryDetailItems")
+                .and_then(Value::as_array)
+                .is_none()
+            {
                 return Err(ApiError::MissingField("payload.orderHistoryDetailItems"));
             }
             lines.extend(parse_order_detail(&order, &detail));

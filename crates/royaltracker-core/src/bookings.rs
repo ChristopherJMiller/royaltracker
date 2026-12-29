@@ -1,11 +1,11 @@
-use chrono::NaiveDate;
-use royaltracker_api::{AssignedRoom, CruiseClient, CruiseClientConfig};
-use royaltracker_storage::{PriceRepo, StorageError};
-use royaltracker_notify::{NotifyTarget, Notifier, TextAlert};
-use royaltracker_types::{Booking, Brand, CruiseAccount, CruiseLine, User};
-use std::collections::HashMap;
 use crate::booked::OrderTarget;
 use crate::princess::{discover_princess, PRINCESS_NO_BOOKING_MSG};
+use chrono::NaiveDate;
+use royaltracker_api::{AssignedRoom, CruiseClient, CruiseClientConfig};
+use royaltracker_notify::{Notifier, NotifyTarget, TextAlert};
+use royaltracker_storage::{PriceRepo, StorageError};
+use royaltracker_types::{Booking, Brand, CruiseAccount, CruiseLine, User};
+use std::collections::HashMap;
 use tracing::{info, warn};
 
 /// Result of discovering one cruise account's bookings.
@@ -44,36 +44,39 @@ pub async fn discover_account(
     notifier: Option<&dyn Notifier>,
 ) -> anyhow::Result<AccountDiscovery> {
     let result: anyhow::Result<AccountDiscovery> = match account.line {
-        CruiseLine::Rcg => {
-            discover_with_clients(
-                account.id,
-                &account.login,
-                password,
-                rcg_basic_auth_b64,
-                repo,
-                user,
-                notifier,
-            )
-            .await
-            .map(|(report, rcg_clients, order_targets)| AccountDiscovery {
-                report,
-                rcg_clients,
-                order_targets,
-            })
+        CruiseLine::Rcg => discover_with_clients(
+            account.id,
+            &account.login,
+            password,
+            rcg_basic_auth_b64,
+            repo,
+            user,
+            notifier,
+        )
+        .await
+        .map(|(report, rcg_clients, order_targets)| AccountDiscovery {
+            report,
+            rcg_clients,
+            order_targets,
+        }),
+        CruiseLine::Princess => {
+            discover_princess(repo, user, account, password)
+                .await
+                .map(|report| AccountDiscovery {
+                    report,
+                    rcg_clients: HashMap::new(),
+                    order_targets: Vec::new(),
+                })
         }
-        CruiseLine::Princess => discover_princess(repo, user, account, password)
-            .await
-            .map(|report| AccountDiscovery {
-                report,
-                rcg_clients: HashMap::new(),
-                order_targets: Vec::new(),
-            }),
     };
     let outcome = match &result {
         Ok(d) => login_outcome(&d.report),
         Err(e) => Some(e.to_string()),
     };
-    if let Err(e) = repo.record_login_outcome(account.id, outcome.as_deref()).await {
+    if let Err(e) = repo
+        .record_login_outcome(account.id, outcome.as_deref())
+        .await
+    {
         warn!(account = account.id, error = %e, "record_login_outcome failed");
     }
     result
@@ -102,7 +105,11 @@ pub async fn discover_with_clients(
     // to each reservation's subscribers. The scraper supplies it; web discovery
     // passes `None`.
     notifier: Option<&dyn Notifier>,
-) -> anyhow::Result<(DiscoveryReport, HashMap<Brand, CruiseClient>, Vec<OrderTarget>)> {
+) -> anyhow::Result<(
+    DiscoveryReport,
+    HashMap<Brand, CruiseClient>,
+    Vec<OrderTarget>,
+)> {
     let mut report = DiscoveryReport::default();
     let mut clients: HashMap<Brand, CruiseClient> = HashMap::new();
     let mut order_targets: Vec<OrderTarget> = Vec::new();
@@ -182,34 +189,36 @@ pub async fn discover_with_clients(
             // dates it from today.
             let today = chrono::Utc::now().date_naive();
             let sailed = sail_date <= today;
-            let (assigned_stateroom, assigned_hidden_since) = match (is_gty, passenger_id.as_deref(), sail_wire.as_deref()) {
-                (true, Some(pax), Some(sail)) if !own_pax_ids.is_empty() && !sailed => {
-                    match client
-                        .discover_assigned_stateroom(
-                            brand,
-                            &ship_code,
-                            sail,
-                            &reservation_id,
-                            pax,
-                            &own_pax_ids,
-                        )
-                        .await
-                    {
-                        Ok(AssignedRoom::Room(r)) => {
-                            info!(reservation = %reservation_id, cabin = %r, "recovered GTY cabin");
-                            (Some(r), None)
-                        }
-                        Ok(AssignedRoom::Hidden) => {
-                            info!(reservation = %reservation_id, "GTY cabin hidden by Royal");
-                            (None, Some(today))
-                        }
-                        Ok(AssignedRoom::Unknown) => (None, None),
-                        Err(e) => {
-                            warn!(reservation = %reservation_id, error = %e, "assigned-stateroom discovery failed");
-                            (None, None)
-                        }
+            let (assigned_stateroom, assigned_hidden_since) = match (
+                is_gty,
+                passenger_id.as_deref(),
+                sail_wire.as_deref(),
+            ) {
+                (true, Some(pax), Some(sail)) if !own_pax_ids.is_empty() && !sailed => match client
+                    .discover_assigned_stateroom(
+                        brand,
+                        &ship_code,
+                        sail,
+                        &reservation_id,
+                        pax,
+                        &own_pax_ids,
+                    )
+                    .await
+                {
+                    Ok(AssignedRoom::Room(r)) => {
+                        info!(reservation = %reservation_id, cabin = %r, "recovered GTY cabin");
+                        (Some(r), None)
                     }
-                }
+                    Ok(AssignedRoom::Hidden) => {
+                        info!(reservation = %reservation_id, "GTY cabin hidden by Royal");
+                        (None, Some(today))
+                    }
+                    Ok(AssignedRoom::Unknown) => (None, None),
+                    Err(e) => {
+                        warn!(reservation = %reservation_id, error = %e, "assigned-stateroom discovery failed");
+                        (None, None)
+                    }
+                },
                 _ => (None, None),
             };
 
@@ -253,9 +262,11 @@ pub async fn discover_with_clients(
             }
             report.persisted += 1;
 
-            if let (Some(pax), Some(sail), false) =
-                (booking.passenger_id.as_deref(), sail_wire.as_deref(), sailed)
-            {
+            if let (Some(pax), Some(sail), false) = (
+                booking.passenger_id.as_deref(),
+                sail_wire.as_deref(),
+                sailed,
+            ) {
                 order_targets.push(OrderTarget {
                     brand,
                     reservation_id: reservation_id.clone(),
@@ -348,7 +359,11 @@ fn detect_cabin_event(old: &Booking, new: &Booking) -> Option<(&'static str, Str
         new.assigned_stateroom.as_deref(),
     ) {
         if a != b {
-            return Some(("🔀 Assigned cabin changed", format!("{a} → {b}"), b.to_string()));
+            return Some((
+                "🔀 Assigned cabin changed",
+                format!("{a} → {b}"),
+                b.to_string(),
+            ));
         }
     }
     None
@@ -367,7 +382,11 @@ mod tests {
 
     #[test]
     fn login_outcome_ok_when_any_login_succeeded() {
-        let r = DiscoveryReport { persisted: 1, logins_ok: 1, errors: vec!["celebrity: x".into()] };
+        let r = DiscoveryReport {
+            persisted: 1,
+            logins_ok: 1,
+            errors: vec!["celebrity: x".into()],
+        };
         assert_eq!(login_outcome(&r), None);
     }
 
@@ -378,6 +397,9 @@ mod tests {
             logins_ok: 0,
             errors: vec!["royal: 401".into(), "celebrity: 401".into()],
         };
-        assert_eq!(login_outcome(&r).as_deref(), Some("royal: 401; celebrity: 401"));
+        assert_eq!(
+            login_outcome(&r).as_deref(),
+            Some("royal: 401; celebrity: 401")
+        );
     }
 }

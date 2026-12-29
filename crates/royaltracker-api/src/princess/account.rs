@@ -81,7 +81,10 @@ fn title_case(s: &str) -> String {
         .map(|w| {
             let mut cs = w.chars();
             match cs.next() {
-                Some(first) => first.to_uppercase().chain(cs.flat_map(char::to_lowercase)).collect(),
+                Some(first) => first
+                    .to_uppercase()
+                    .chain(cs.flat_map(char::to_lowercase))
+                    .collect(),
                 None => String::new(),
             }
         })
@@ -99,7 +102,10 @@ pub fn basic_auth_value(login: &str, password: &str) -> String {
             .replace('+', "%20")
     };
     let raw = format!("{}:{}", enc(login), enc(password));
-    format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(raw))
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(raw)
+    )
 }
 
 /// Parse `"Saturday, October 24, 2026"`.
@@ -124,7 +130,10 @@ pub fn parse_keep_alive(v: &serde_json::Value) -> Option<PrincessBookingContext>
     let required = |k: &'static str| {
         let r = text(k);
         if r.is_none() {
-            tracing::warn!(field = k, "princess keepalive bookingInfo field missing or empty");
+            tracing::warn!(
+                field = k,
+                "princess keepalive bookingInfo field missing or empty"
+            );
         }
         r
     };
@@ -133,7 +142,10 @@ pub fn parse_keep_alive(v: &serde_json::Value) -> Option<PrincessBookingContext>
     let pax_id = required("paxId")?;
     let departure = required("departureDate")?;
     let Some(sail_date) = parse_departure(&departure) else {
-        tracing::warn!(field = "departureDate", "princess keepalive bookingInfo field unparseable");
+        tracing::warn!(
+            field = "departureDate",
+            "princess keepalive bookingInfo field unparseable"
+        );
         return None;
     };
     let currency = required("bookingCurrency")?;
@@ -203,7 +215,9 @@ pub struct PrincessAccountClient {
 
 impl PrincessAccountClient {
     pub fn new() -> Result<Self, ApiError> {
-        Ok(Self { http: build_emulated_client()? })
+        Ok(Self {
+            http: build_emulated_client()?,
+        })
     }
 
     /// Exactly one login attempt (no retry), then bridge into the booking site
@@ -262,7 +276,10 @@ impl PrincessAccountClient {
             .http
             .get(MANAGE_BOOKING_URL)
             .header("User-Agent", DEFAULT_USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
             .header("Referer", "https://www.princess.com/")
             .redirect(wreq::redirect::Policy::limited(MAX_REDIRECTS))
             .send()
@@ -364,7 +381,14 @@ fn uuid4() -> String {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
 }
 
 #[cfg(test)]
@@ -383,7 +407,12 @@ mod tests {
         let v = require_success(200, r#"{"status":"success","data":{}}"#).unwrap();
         assert!(v.get("data").is_some());
 
-        for body in [r#"{"status":"failure","msg":"x"}"#, r#"{"data":{}}"#, "<html>login</html>", ""] {
+        for body in [
+            r#"{"status":"failure","msg":"x"}"#,
+            r#"{"data":{}}"#,
+            "<html>login</html>",
+            "",
+        ] {
             match require_success(200, body) {
                 Err(ApiError::Status { status, body: b }) => {
                     assert_eq!(status, 200);
@@ -406,7 +435,10 @@ mod tests {
         match require_success(200, body) {
             Err(ApiError::Status { body: b, .. }) => {
                 assert!(!b.contains("SECRET") && !b.contains("tokenObj"), "{b}");
-                assert!(b.contains("no session") && b.contains("\"status\":\"error\""), "{b}");
+                assert!(
+                    b.contains("no session") && b.contains("\"status\":\"error\""),
+                    "{b}"
+                );
             }
             other => panic!("expected Status error, got {other:?}"),
         }

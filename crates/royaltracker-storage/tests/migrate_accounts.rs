@@ -83,13 +83,17 @@ async fn legacy_user_becomes_rcg_account_and_data_survives() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO deck_plans (ship_code, deck, image_url) VALUES ('OA', 5, 'http://x/5.png')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO deck_plans (ship_code, deck, image_url) VALUES ('OA', 5, 'http://x/5.png')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     pool.close().await;
 
-    let repo = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+    let repo = connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
     repo.migrate().await.unwrap();
     // migrate() must restore FK enforcement on the repo's own pool.
     assert!(
@@ -114,16 +118,27 @@ async fn legacy_user_becomes_rcg_account_and_data_survives() {
     );
     let count = |sql: &'static str| {
         let pool = pool.clone();
-        async move { sqlx::query_scalar::<_, i64>(sql).fetch_one(&pool).await.unwrap() }
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
     };
     assert_eq!(count("SELECT count(*) FROM users").await, 1);
     assert_eq!(count("SELECT count(*) FROM bookings").await, 1);
     assert_eq!(count("SELECT count(*) FROM booking_subscribers").await, 1);
     assert_eq!(count("SELECT count(*) FROM products_watched").await, 1); // rebuild didn't cascade
     assert_eq!(count("SELECT count(*) FROM price_snapshots").await, 1);
-    assert_eq!(count("SELECT count(*) FROM bookings WHERE sailing_id IS NOT NULL").await, 1);
+    assert_eq!(
+        count("SELECT count(*) FROM bookings WHERE sailing_id IS NOT NULL").await,
+        1
+    );
     assert_eq!(count("SELECT count(*) FROM deck_plans").await, 0); // cache emptied
-    assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check").await, 0);
+    assert_eq!(
+        count("SELECT count(*) FROM pragma_foreign_key_check").await,
+        0
+    );
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -131,7 +146,9 @@ async fn legacy_user_becomes_rcg_account_and_data_survives() {
 #[tokio::test]
 async fn princess_combo_voyages_share_ship_and_date() {
     let path = temp_db_path();
-    let repo = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+    let repo = connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
     repo.migrate().await.unwrap();
     drop(repo);
 
@@ -150,7 +167,10 @@ async fn princess_combo_voyages_share_ship_and_date() {
     };
     ins("4702").await.unwrap();
     ins("4702A").await.unwrap();
-    assert!(ins("4702").await.is_err(), "duplicate voyage must violate unique key");
+    assert!(
+        ins("4702").await.is_err(),
+        "duplicate voyage must violate unique key"
+    );
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }

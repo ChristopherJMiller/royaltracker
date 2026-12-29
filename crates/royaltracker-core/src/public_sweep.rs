@@ -6,7 +6,7 @@
 use chrono::{NaiveDate, Utc};
 use royaltracker_api::princess::PrincessGuestClient;
 use royaltracker_api::{PublicClient, PublicFetch, PublicProduct};
-use royaltracker_notify::{NotifyError, NotifyTarget, Notifier, PriceDropAlert, PushSubscription};
+use royaltracker_notify::{Notifier, NotifyError, NotifyTarget, PriceDropAlert, PushSubscription};
 use royaltracker_storage::{PriceRepo, SailingDiff, SailingSnapshot, ScrapeTarget};
 use royaltracker_types::{AlertMode, Brand, Diff, PublicChannelKind};
 use std::collections::HashMap;
@@ -56,7 +56,12 @@ fn qualifies(mode: AlertMode, threshold: Option<f64>, old: f64, new: f64) -> boo
     }
 }
 
-fn map_target(kind: PublicChannelKind, endpoint: &str, p256dh: Option<&str>, auth: Option<&str>) -> NotifyTarget {
+fn map_target(
+    kind: PublicChannelKind,
+    endpoint: &str,
+    p256dh: Option<&str>,
+    auth: Option<&str>,
+) -> NotifyTarget {
     match kind {
         PublicChannelKind::WebPush => NotifyTarget::WebPush(Box::new(PushSubscription {
             endpoint: endpoint.to_string(),
@@ -92,10 +97,16 @@ pub async fn run_public_sweep(
     };
 
     // One fetch per distinct sailing serves every tracked product on it.
-    let mut groups: HashMap<(Brand, String, NaiveDate, Option<String>), Vec<ScrapeTarget>> = HashMap::new();
+    let mut groups: HashMap<(Brand, String, NaiveDate, Option<String>), Vec<ScrapeTarget>> =
+        HashMap::new();
     for t in targets {
         groups
-            .entry((t.brand, t.ship_code.clone(), t.sail_date, t.voyage_code.clone()))
+            .entry((
+                t.brand,
+                t.ship_code.clone(),
+                t.sail_date,
+                t.voyage_code.clone(),
+            ))
             .or_default()
             .push(t);
     }
@@ -108,7 +119,11 @@ pub async fn run_public_sweep(
     // Drip across the window, capped so a small system doesn't idle for hours
     // (the per-request limiter inside PublicClient is the primary pacing).
     let drip = (cfg.window / n as u32).min(Duration::from_secs(300));
-    info!(sailings = n, drip_s = drip.as_secs(), "public sweep starting");
+    info!(
+        sailings = n,
+        drip_s = drip.as_secs(),
+        "public sweep starting"
+    );
 
     let mut pcache = PrincessPriceCache::default();
     for (idx, ((brand, ship, sail, voyage), tps)) in groups.into_iter().enumerate() {
@@ -124,8 +139,10 @@ pub async fn run_public_sweep(
         match fetched {
             Ok(PublicFetch::Products(products)) => {
                 outcome.sailings_fetched += 1;
-                let by_code: HashMap<&str, &PublicProduct> =
-                    products.iter().map(|p| (p.product_code.as_str(), p)).collect();
+                let by_code: HashMap<&str, &PublicProduct> = products
+                    .iter()
+                    .map(|p| (p.product_code.as_str(), p))
+                    .collect();
                 for tp in &tps {
                     match by_code.get(tp.product_code.as_str()) {
                         Some(p) => {
@@ -181,7 +198,11 @@ async fn sweep_one(
 ) {
     let promo = p.promo_dollars();
     let promo_present = promo.is_some();
-    let prev = repo.latest_sailing_snapshot(tp.tracked_id).await.ok().flatten();
+    let prev = repo
+        .latest_sailing_snapshot(tp.tracked_id)
+        .await
+        .ok()
+        .flatten();
 
     let snap = SailingSnapshot {
         tracked_id: tp.tracked_id,
@@ -230,10 +251,7 @@ async fn sweep_one(
     // Synthetic Diff for the alert renderer (send_diff only reads old/new/delta;
     // the tracked_id occupies the watched_id slot).
     let syn = Diff::from_prices(tp.tracked_id, old, new);
-    let label = p
-        .title
-        .clone()
-        .unwrap_or_else(|| tp.product_code.clone());
+    let label = p.title.clone().unwrap_or_else(|| tp.product_code.clone());
     let itinerary = sailing_label(tp.brand, ship, sail);
 
     let mut any_sent = false;
@@ -241,14 +259,23 @@ async fn sweep_one(
         if !qualifies(sub.alert_mode, sub.alert_threshold, old, new) {
             continue;
         }
-        let target = map_target(sub.kind, &sub.endpoint, sub.p256dh.as_deref(), sub.auth.as_deref());
+        let target = map_target(
+            sub.kind,
+            &sub.endpoint,
+            sub.p256dh.as_deref(),
+            sub.auth.as_deref(),
+        );
         let alert = PriceDropAlert {
             label: &label,
             diff: &syn,
             msrp_label: p.base_label.as_deref(),
             itinerary: Some(&itinerary),
             manage_url: None,
-            currency: tp.currency.as_deref().or(if tp.brand == Brand::Princess { Some("USD") } else { None }),
+            currency: tp.currency.as_deref().or(if tp.brand == Brand::Princess {
+                Some("USD")
+            } else {
+                None
+            }),
             unit_label: p.unit_label.as_deref(),
             paid: None,
         };
@@ -286,13 +313,21 @@ async fn fetch_princess(
     voyage: Option<&str>,
     tps: &[ScrapeTarget],
 ) -> Result<PublicFetch, royaltracker_api::ApiError> {
-    let status = |body: &str| royaltracker_api::ApiError::Status { status: 502, body: body.to_string() };
+    let status = |body: &str| royaltracker_api::ApiError::Status {
+        status: 502,
+        body: body.to_string(),
+    };
     let Some(client) = princess else {
         return Err(status("Princess client unavailable; skipped"));
     };
     let Some(voyage) = voyage else {
         return Err(status("Princess sailing has no voyage code"));
     };
-    let currency = tps.iter().find_map(|t| t.currency.as_deref()).unwrap_or("USD");
-    Ok(princess_fetch_outcome(cache.products(client, voyage, currency).await?))
+    let currency = tps
+        .iter()
+        .find_map(|t| t.currency.as_deref())
+        .unwrap_or("USD");
+    Ok(princess_fetch_outcome(
+        cache.products(client, voyage, currency).await?,
+    ))
 }

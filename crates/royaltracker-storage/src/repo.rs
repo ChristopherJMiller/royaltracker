@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use royaltracker_types::{
-    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PriceSnapshot, PublicChannelKind,
-    Sailing, User, WatchedProduct,
+    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PriceSnapshot,
+    PublicChannelKind, Sailing, User, WatchedProduct,
 };
 
 #[derive(Debug, Clone)]
@@ -151,7 +151,10 @@ pub trait PriceRepo: Send + Sync + 'static {
         reservation_id: &str,
         items: &[BookedItem],
     ) -> Result<BookedChanges, StorageError>;
-    async fn list_booked_items(&self, reservation_id: &str) -> Result<Vec<BookedItem>, StorageError>;
+    async fn list_booked_items(
+        &self,
+        reservation_id: &str,
+    ) -> Result<Vec<BookedItem>, StorageError>;
     async fn set_booked_last_alert(
         &self,
         reservation_id: &str,
@@ -180,10 +183,8 @@ pub trait PriceRepo: Send + Sync + 'static {
 
     async fn insert_snapshot(&self, snap: &PriceSnapshot) -> Result<i64, StorageError>;
 
-    async fn latest_snapshot(
-        &self,
-        watched_id: i64,
-    ) -> Result<Option<PriceSnapshot>, StorageError>;
+    async fn latest_snapshot(&self, watched_id: i64)
+        -> Result<Option<PriceSnapshot>, StorageError>;
 
     async fn insert_diff(&self, diff: &Diff) -> Result<i64, StorageError>;
 
@@ -200,7 +201,10 @@ pub trait PriceRepo: Send + Sync + 'static {
         q: &str,
         limit: i64,
     ) -> Result<Vec<CatalogEntry>, StorageError>;
-    async fn list_catalog_by_reservation(&self, reservation_id: &str) -> Result<Vec<CatalogEntry>, StorageError>;
+    async fn list_catalog_by_reservation(
+        &self,
+        reservation_id: &str,
+    ) -> Result<Vec<CatalogEntry>, StorageError>;
 
     // --- price history (for charts) ---
     async fn snapshot_history(

@@ -1,17 +1,17 @@
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use royaltracker_types::{
-    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PaidUnit, PriceSnapshot, PublicChannelKind,
-    Sailing, User, WatchedProduct,
+    AlertMode, BookedItem, Booking, Brand, CruiseAccount, CruiseLine, Diff, PaidUnit,
+    PriceSnapshot, PublicChannelKind, Sailing, User, WatchedProduct,
 };
 use sqlx::postgres::{PgPoolOptions, PgRow};
 use sqlx::{PgPool, Row};
 use std::str::FromStr;
 
 use crate::repo::{
-    ActiveAccount, BookedChanges, CatalogEntry, DeckPlan, HistoryPoint, NewCruiseAccount, NewPublicChannel, NewUser,
-    PriceRepo, PublicPriceDto, PublicSubscriber, PublicSubscriptionRow, SailingDiff, SailingKey,
-    SailingSnapshot, ScrapeTarget, ShipRef, StorageError, SubscriberInfo,
+    ActiveAccount, BookedChanges, CatalogEntry, DeckPlan, HistoryPoint, NewCruiseAccount,
+    NewPublicChannel, NewUser, PriceRepo, PublicPriceDto, PublicSubscriber, PublicSubscriptionRow,
+    SailingDiff, SailingKey, SailingSnapshot, ScrapeTarget, ShipRef, StorageError, SubscriberInfo,
 };
 
 fn scope_to_opt(s: String) -> Option<String> {
@@ -94,7 +94,10 @@ const ACCOUNT_COLS: &str = "a.id, a.user_id, a.cruise_line, a.login, a.password_
 
 /// Brand names of a cruise line, for `brand::text = ANY($n)` guards.
 fn brand_names(line: CruiseLine) -> Vec<String> {
-    line.brands().iter().map(|b| b.as_str().to_string()).collect()
+    line.brands()
+        .iter()
+        .map(|b| b.as_str().to_string())
+        .collect()
 }
 
 async fn upsert_sailing_on(
@@ -160,10 +163,12 @@ impl PriceRepo for PostgresRepo {
 
     async fn deactivate_user(&self, chat_id: i64) -> Result<(), StorageError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE users SET active = FALSE, updated_at = now() WHERE telegram_chat_id = $1")
-            .bind(chat_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE users SET active = FALSE, updated_at = now() WHERE telegram_chat_id = $1",
+        )
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
         // Unregistering deletes the stored cruise logins: linking a line later
         // must not silently resume scraping with the old credentials.
         sqlx::query(
@@ -253,11 +258,12 @@ impl PriceRepo for PostgresRepo {
         .bind(brand_names(line))
         .execute(&mut *tx)
         .await?;
-        let res = sqlx::query("DELETE FROM cruise_accounts WHERE user_id = $1 AND cruise_line = $2")
-            .bind(user_id)
-            .bind(line.as_str())
-            .execute(&mut *tx)
-            .await?;
+        let res =
+            sqlx::query("DELETE FROM cruise_accounts WHERE user_id = $1 AND cruise_line = $2")
+                .bind(user_id)
+                .bind(line.as_str())
+                .execute(&mut *tx)
+                .await?;
         tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
@@ -368,7 +374,10 @@ impl PriceRepo for PostgresRepo {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(row_to_booking).collect::<Result<_, _>>().map_err(Into::into)
+        rows.iter()
+            .map(row_to_booking)
+            .collect::<Result<_, _>>()
+            .map_err(Into::into)
     }
 
     async fn list_bookings_for_user(&self, user_id: i64) -> Result<Vec<Booking>, StorageError> {
@@ -385,7 +394,10 @@ impl PriceRepo for PostgresRepo {
         .bind(user_id)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(row_to_booking).collect::<Result<_, _>>().map_err(Into::into)
+        rows.iter()
+            .map(row_to_booking)
+            .collect::<Result<_, _>>()
+            .map_err(Into::into)
     }
 
     async fn subscribe_user_to_booking(
@@ -500,10 +512,12 @@ impl PriceRepo for PostgresRepo {
     }
 
     async fn deactivate_watched(&self, watched_id: i64) -> Result<(), StorageError> {
-        sqlx::query("UPDATE products_watched SET active = FALSE, dismissed_at = now() WHERE id = $1")
-            .bind(watched_id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE products_watched SET active = FALSE, dismissed_at = now() WHERE id = $1",
+        )
+        .bind(watched_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -586,7 +600,10 @@ impl PriceRepo for PostgresRepo {
         Ok(changes)
     }
 
-    async fn list_booked_items(&self, reservation_id: &str) -> Result<Vec<BookedItem>, StorageError> {
+    async fn list_booked_items(
+        &self,
+        reservation_id: &str,
+    ) -> Result<Vec<BookedItem>, StorageError> {
         let rows = sqlx::query(
             r#"SELECT reservation_id, product_code, category_prefix, title, unit, adults, children,
                       paid_total, paid_each, currency, last_alert_total, orders_read_at
@@ -646,10 +663,12 @@ impl PriceRepo for PostgresRepo {
             return Ok(None);
         }
         let id: i64 = row.try_get("id")?;
-        sqlx::query("UPDATE products_watched SET active = TRUE, alert_on_paid = TRUE WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE products_watched SET active = TRUE, alert_on_paid = TRUE WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(Some(id))
     }
 
@@ -1306,8 +1325,7 @@ fn row_to_watched_pg(r: &PgRow) -> Result<WatchedProduct, StorageError> {
         product_code: r.try_get("product_code")?,
         label: r.try_get("label")?,
         active: r.try_get("active")?,
-        alert_mode: AlertMode::from_str(&mode_s)
-            .map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
+        alert_mode: AlertMode::from_str(&mode_s).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
         alert_threshold: r.try_get("alert_threshold")?,
         alert_on_paid: r.try_get("alert_on_paid")?,
     })
@@ -1430,8 +1448,7 @@ fn row_to_public_subscriber_pg(r: &PgRow) -> Result<PublicSubscriber, StorageErr
     Ok(PublicSubscriber {
         subscription_id: r.try_get("subscription_id")?,
         channel_id: r.try_get("channel_id")?,
-        kind: PublicChannelKind::from_str(&kind_s)
-            .map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
+        kind: PublicChannelKind::from_str(&kind_s).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
         endpoint: r.try_get("endpoint")?,
         p256dh: r.try_get("p256dh")?,
         auth: r.try_get("auth")?,

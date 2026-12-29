@@ -5,7 +5,9 @@
 
 use crate::{NotifyError, PriceDropAlert, PushSubscription};
 use base64::Engine;
-use web_push_native::{jwt_simple::algorithms::ES256KeyPair, p256::PublicKey, Auth, WebPushBuilder};
+use web_push_native::{
+    jwt_simple::algorithms::ES256KeyPair, p256::PublicKey, Auth, WebPushBuilder,
+};
 
 pub struct WebPushChannel {
     http: reqwest::Client,
@@ -77,7 +79,10 @@ impl WebPushChannel {
         match resp.status().as_u16() {
             200..=299 => Ok(()),
             404 | 410 => Err(NotifyError::SubscriptionGone),
-            429 | 500..=599 => Err(NotifyError::Transient(format!("push status {}", resp.status()))),
+            429 | 500..=599 => Err(NotifyError::Transient(format!(
+                "push status {}",
+                resp.status()
+            ))),
             other => Err(NotifyError::Permanent(format!("push status {other}"))),
         }
     }
@@ -93,7 +98,10 @@ fn push_title(alert: &PriceDropAlert<'_>) -> String {
 /// Notification body: new price (+ unit), old price, % change, itinerary. For
 /// a booked item, today's price against what was paid and the savings.
 fn push_body(alert: &PriceDropAlert<'_>) -> String {
-    let itinerary = alert.itinerary.map(|i| format!("\n{i}")).unwrap_or_default();
+    let itinerary = alert
+        .itinerary
+        .map(|i| format!("\n{i}"))
+        .unwrap_or_default();
     if let Some(p) = &alert.paid {
         let unit = p.unit.map(|u| format!(" {u}")).unwrap_or_default();
         let group = p.group.map(|n| format!(" for {n}")).unwrap_or_default();
@@ -123,7 +131,11 @@ mod tests {
     use super::*;
     use royaltracker_types::Diff;
 
-    fn alert<'a>(diff: &'a Diff, currency: Option<&'a str>, unit: Option<&'a str>) -> PriceDropAlert<'a> {
+    fn alert<'a>(
+        diff: &'a Diff,
+        currency: Option<&'a str>,
+        unit: Option<&'a str>,
+    ) -> PriceDropAlert<'a> {
         PriceDropAlert {
             label: "Classic Soda",
             diff,
@@ -139,7 +151,10 @@ mod tests {
     #[test]
     fn push_body_without_unit_unchanged() {
         let d = Diff::from_prices(1, 30.0, 24.94);
-        assert_eq!(push_body(&alert(&d, None, None)), "$24.94 — was $30.00 (-16.9%)\nShip · Jan 2, 2027");
+        assert_eq!(
+            push_body(&alert(&d, None, None)),
+            "$24.94 — was $30.00 (-16.9%)\nShip · Jan 2, 2027"
+        );
     }
 
     #[test]
@@ -178,7 +193,10 @@ mod paid_tests {
                 breakdown: Some("2 guests × 7 days × $4.00"),
             }),
         };
-        assert_eq!(push_title(&alert), "🔻 Deluxe Beverage Package is cheaper than you paid");
+        assert_eq!(
+            push_title(&alert),
+            "🔻 Deluxe Beverage Package is cheaper than you paid"
+        );
         assert_eq!(
             push_body(&alert),
             "$68.99 per day — you paid $72.99\nRebook to save $56.00\nHarmony of the Seas · 7 nights · Mar 14, 2027"
@@ -205,6 +223,9 @@ mod paid_tests {
                 breakdown: None,
             }),
         };
-        assert_eq!(push_body(&alert), "$137.98 per day for 2 — you paid $145.98\nRebook everyone to save $56.00");
+        assert_eq!(
+            push_body(&alert),
+            "$137.98 per day for 2 — you paid $145.98\nRebook everyone to save $56.00"
+        );
     }
 }

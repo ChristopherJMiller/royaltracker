@@ -19,7 +19,9 @@ use tokio::sync::Mutex;
 
 use crate::client::{build_emulated_client, DEFAULT_USER_AGENT};
 use crate::error::ApiError;
-use crate::public::{is_bot_challenge, retry_with_pacing, PacingConfig, PublicProduct, RateLimiter};
+use crate::public::{
+    is_bot_challenge, retry_with_pacing, PacingConfig, PublicProduct, RateLimiter,
+};
 
 pub const PCL_CLIENT_ID: &str = "32e7224ac6cc41302f673c5f5d27b4ba";
 pub const SLAS_CLIENT_ID: &str = "25ddb611-56bf-4c76-85e1-c7c83c412085";
@@ -127,7 +129,10 @@ impl PrincessGuestClient {
         let status = resp.status();
         let body = resp.text().await?;
         if !status.is_success() || is_bot_challenge(&body) {
-            return Err(ApiError::Status { status: status.as_u16(), body });
+            return Err(ApiError::Status {
+                status: status.as_u16(),
+                body,
+            });
         }
         Ok(parse_schedule(&serde_json::from_str(&body)?))
     }
@@ -142,7 +147,12 @@ impl PrincessGuestClient {
         let mut offset = 0usize;
         for page_no in 0.. {
             if page_no == MAX_SEARCH_PAGES {
-                tracing::warn!(category_id, offset, max_pages = MAX_SEARCH_PAGES, "princess search hit max pages; stopping");
+                tracing::warn!(
+                    category_id,
+                    offset,
+                    max_pages = MAX_SEARCH_PAGES,
+                    "princess search hit max pages; stopping"
+                );
                 break;
             }
             let mut params: Vec<(&str, String)> = vec![
@@ -169,7 +179,11 @@ impl PrincessGuestClient {
                 .map_or(0, |h| h.len());
             let total = v.get("total").and_then(|t| t.as_u64()).unwrap_or(0) as usize;
             if v.get("total").is_none() && got >= PAGE_LIMIT {
-                tracing::warn!(category_id, offset, "princess search page full but `total` absent");
+                tracing::warn!(
+                    category_id,
+                    offset,
+                    "princess search page full but `total` absent"
+                );
             }
             out.extend(page);
             offset += got;
@@ -179,7 +193,6 @@ impl PrincessGuestClient {
         }
         Ok(out)
     }
-
 
     async fn get_json(&self, url: &str) -> Result<serde_json::Value, ApiError> {
         let text = retry_with_pacing(&self.pacing, || async {
@@ -229,7 +242,8 @@ impl PrincessGuestClient {
         self.limiter.wait().await;
         let basic = base64::engine::general_purpose::STANDARD
             .encode(format!("{SLAS_CLIENT_ID}:{SLAS_PLACEHOLDER_SECRET}"));
-        let url = format!("{BASE}/slas/private/shopper/auth/v1/organizations/{SFCC_ORG}/oauth2/token");
+        let url =
+            format!("{BASE}/slas/private/shopper/auth/v1/organizations/{SFCC_ORG}/oauth2/token");
         // Minimal header set: extra browser-ish headers made this flaky.
         let resp = self
             .http
@@ -247,7 +261,11 @@ impl PrincessGuestClient {
             // Never echo a token-endpoint body beyond what is needed for challenge detection.
             return Err(ApiError::Status {
                 status: status.as_u16(),
-                body: if is_bot_challenge(&body) { body } else { String::new() },
+                body: if is_bot_challenge(&body) {
+                    body
+                } else {
+                    String::new()
+                },
             });
         }
         let v: serde_json::Value = serde_json::from_str(&body)?;

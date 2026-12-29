@@ -48,8 +48,12 @@ impl Stock {
     /// `None` when the response says nothing about stock.
     pub fn from_raw(raw: &serde_json::Value) -> Option<Self> {
         let p = raw.get("payload")?;
-        let status = p.pointer("/stock/stockLevelStatus").and_then(|v| v.as_str());
-        let reason = p.pointer("/bookingEligibility/reason").and_then(|v| v.as_str());
+        let status = p
+            .pointer("/stock/stockLevelStatus")
+            .and_then(|v| v.as_str());
+        let reason = p
+            .pointer("/bookingEligibility/reason")
+            .and_then(|v| v.as_str());
         let level = match (status, reason) {
             (_, Some("SOLD_OUT")) | (Some("outOfStock"), _) => StockLevel::SoldOut,
             (Some("lowStock"), _) => StockLevel::Low,
@@ -57,7 +61,11 @@ impl Stock {
             _ => return None,
         };
         if level == StockLevel::SoldOut {
-            return Some(Self { level, left: Some(0), departures: Vec::new() });
+            return Some(Self {
+                level,
+                left: Some(0),
+                departures: Vec::new(),
+            });
         }
         let departures: Vec<u32> = p
             .pointer("/bookingOfferingData/offerings")
@@ -73,7 +81,11 @@ impl Stock {
         Some(Self {
             level,
             left: p.get("inventory").and_then(limited),
-            departures: if departures.len() > 1 { departures } else { Vec::new() },
+            departures: if departures.len() > 1 {
+                departures
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -125,7 +137,14 @@ mod tests {
             "bookingEligibility": { "allowed": false, "reason": "SOLD_OUT" },
             "bookingOfferingData": { "offerings": [] } } });
         let s = Stock::from_raw(&raw).unwrap();
-        assert_eq!(s, Stock { level: StockLevel::SoldOut, left: Some(0), departures: vec![] });
+        assert_eq!(
+            s,
+            Stock {
+                level: StockLevel::SoldOut,
+                left: Some(0),
+                departures: vec![]
+            }
+        );
         assert!(!s.bookable());
         assert_eq!(s.describe().as_deref(), Some("Sold out"));
     }
@@ -149,7 +168,14 @@ mod tests {
             "bookingEligibility": { "allowed": true, "reason": null },
             "bookingOfferingData": { "offerings": [ offering("OL50-AX20270507-A", 1) ] } } });
         let s = Stock::from_raw(&raw).unwrap();
-        assert_eq!(s, Stock { level: StockLevel::Low, left: Some(1), departures: vec![] });
+        assert_eq!(
+            s,
+            Stock {
+                level: StockLevel::Low,
+                left: Some(1),
+                departures: vec![]
+            }
+        );
         assert_eq!(s.describe().as_deref(), Some("Only 1 left"));
     }
 
@@ -169,7 +195,10 @@ mod tests {
         assert_eq!(s.left, Some(41));
         assert_eq!(s.departures, vec![1, 15, 25]); // the inactive one is not on sale
         assert_eq!(s.most_in_one_departure(), Some(25));
-        assert_eq!(s.describe().as_deref(), Some("41 left (1 · 15 · 25 per departure)"));
+        assert_eq!(
+            s.describe().as_deref(),
+            Some("41 left (1 · 15 · 25 per departure)")
+        );
     }
 
     /// Celebrity Y9VA (drinks and Wi-Fi): 9999 means not limited.
@@ -180,20 +209,34 @@ mod tests {
             "stock": { "stockLevel": 9999, "stockLevelStatus": "inStock" },
             "bookingOfferingData": { "offerings": [ offering("Y9VA", 9999) ] } } });
         let s = Stock::from_raw(&raw).unwrap();
-        assert_eq!(s, Stock { level: StockLevel::InStock, left: None, departures: vec![] });
+        assert_eq!(
+            s,
+            Stock {
+                level: StockLevel::InStock,
+                left: None,
+                departures: vec![]
+            }
+        );
         assert_eq!(s.describe(), None);
         assert!(s.bookable());
     }
 
     #[test]
     fn princess_or_no_stock_fields_is_none() {
-        assert_eq!(Stock::from_raw(&json!({ "code": "WIFI", "promo_cents": 1999 })), None);
+        assert_eq!(
+            Stock::from_raw(&json!({ "code": "WIFI", "promo_cents": 1999 })),
+            None
+        );
         assert_eq!(Stock::from_raw(&json!({ "payload": { "id": "X" } })), None);
     }
 
     #[test]
     fn serializes_for_the_mini_app() {
-        let s = Stock { level: StockLevel::Low, left: Some(2), departures: vec![] };
+        let s = Stock {
+            level: StockLevel::Low,
+            left: Some(2),
+            departures: vec![],
+        };
         assert_eq!(
             serde_json::to_value(&s).unwrap(),
             json!({ "level": "low", "left": 2, "departures": [] })

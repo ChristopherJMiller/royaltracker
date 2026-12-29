@@ -37,10 +37,12 @@ async fn repo() -> Option<DefaultRepo> {
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
     #[cfg(feature = "postgres")]
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    sqlx::query(&format!("DELETE FROM bookings WHERE reservation_id = '{RES}'"))
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(&format!(
+        "DELETE FROM bookings WHERE reservation_id = '{RES}'"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     Some(r)
 }
 

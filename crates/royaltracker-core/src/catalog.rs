@@ -63,7 +63,9 @@ pub async fn refresh_princess_catalog(
         .ok_or_else(|| anyhow::anyhow!("Princess booking has no voyage code"))?;
     let currency = booking.currency.as_deref().unwrap_or("USD");
     let mut cache = PrincessPriceCache::default();
-    let products = cache.products_shared(client, extras, voyage, currency).await?;
+    let products = cache
+        .products_shared(client, extras, voyage, currency)
+        .await?;
 
     let mut persisted = 0;
     for (_, p) in products {

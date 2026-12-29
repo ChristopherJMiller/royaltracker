@@ -57,13 +57,19 @@ fn booking(id: &str, brand: Brand, voyage: Option<&str>, currency: Option<&str>)
 async fn upsert_account_replaces_creds_and_clears_error() {
     let r = repo().await;
     let uid = user(&r, 1).await;
-    let id1 = r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"ct1")).await.unwrap();
+    let id1 = r
+        .upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"ct1"))
+        .await
+        .unwrap();
     r.record_login_outcome(id1, Some("bad")).await.unwrap();
     let mid = r.list_cruise_accounts(uid).await.unwrap();
     assert_eq!(mid[0].last_login_error.as_deref(), Some("bad"));
     assert!(mid[0].last_login_at.is_some());
 
-    let id2 = r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "b@x.com", b"ct2")).await.unwrap();
+    let id2 = r
+        .upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "b@x.com", b"ct2"))
+        .await
+        .unwrap();
     assert_eq!(id1, id2);
     let accts = r.list_cruise_accounts(uid).await.unwrap();
     assert_eq!(accts.len(), 1);
@@ -78,24 +84,49 @@ async fn same_login_two_users() {
     let r = repo().await;
     let u1 = user(&r, 1).await;
     let u2 = user(&r, 2).await;
-    r.upsert_cruise_account(&acct(u1, CruiseLine::Rcg, "same@x.com", b"c")).await.unwrap();
-    r.upsert_cruise_account(&acct(u2, CruiseLine::Rcg, "same@x.com", b"c")).await.unwrap();
+    r.upsert_cruise_account(&acct(u1, CruiseLine::Rcg, "same@x.com", b"c"))
+        .await
+        .unwrap();
+    r.upsert_cruise_account(&acct(u2, CruiseLine::Rcg, "same@x.com", b"c"))
+        .await
+        .unwrap();
     assert_eq!(r.list_active_cruise_accounts().await.unwrap().len(), 2);
 
-    r.upsert_booking(&booking("1234567", Brand::Royal, None, None)).await.unwrap();
+    r.upsert_booking(&booking("1234567", Brand::Royal, None, None))
+        .await
+        .unwrap();
     r.subscribe_user_to_booking("1234567", u1).await.unwrap();
     r.subscribe_user_to_booking("1234567", u2).await.unwrap();
-    assert_eq!(r.list_subscribers_for_reservation("1234567").await.unwrap().len(), 2);
+    assert_eq!(
+        r.list_subscribers_for_reservation("1234567")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
 async fn remove_account_unsubscribes_line_bookings() {
     let r = repo().await;
     let uid = user(&r, 1).await;
-    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c")).await.unwrap();
-    r.upsert_cruise_account(&acct(uid, CruiseLine::Princess, "p@x.com", b"c")).await.unwrap();
-    r.upsert_booking(&booking("1111111", Brand::Royal, None, None)).await.unwrap();
-    r.upsert_booking(&booking("2222222", Brand::Princess, Some("X637"), Some("USD"))).await.unwrap();
+    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c"))
+        .await
+        .unwrap();
+    r.upsert_cruise_account(&acct(uid, CruiseLine::Princess, "p@x.com", b"c"))
+        .await
+        .unwrap();
+    r.upsert_booking(&booking("1111111", Brand::Royal, None, None))
+        .await
+        .unwrap();
+    r.upsert_booking(&booking(
+        "2222222",
+        Brand::Princess,
+        Some("X637"),
+        Some("USD"),
+    ))
+    .await
+    .unwrap();
     r.subscribe_user_to_booking("1111111", uid).await.unwrap();
     r.subscribe_user_to_booking("2222222", uid).await.unwrap();
 
@@ -114,7 +145,9 @@ async fn remove_account_unsubscribes_line_bookings() {
 async fn inactive_user_accounts_not_listed() {
     let r = repo().await;
     let uid = user(&r, 7).await;
-    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c")).await.unwrap();
+    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c"))
+        .await
+        .unwrap();
     let active = r.list_active_cruise_accounts().await.unwrap();
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].user.id, uid);
@@ -129,9 +162,15 @@ async fn deactivate_user_deletes_all_accounts() {
     let r = repo().await;
     let uid = user(&r, 8).await;
     let other = user(&r, 9).await;
-    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c")).await.unwrap();
-    r.upsert_cruise_account(&acct(uid, CruiseLine::Princess, "p@x.com", b"c")).await.unwrap();
-    r.upsert_cruise_account(&acct(other, CruiseLine::Rcg, "o@x.com", b"c")).await.unwrap();
+    r.upsert_cruise_account(&acct(uid, CruiseLine::Rcg, "a@x.com", b"c"))
+        .await
+        .unwrap();
+    r.upsert_cruise_account(&acct(uid, CruiseLine::Princess, "p@x.com", b"c"))
+        .await
+        .unwrap();
+    r.upsert_cruise_account(&acct(other, CruiseLine::Rcg, "o@x.com", b"c"))
+        .await
+        .unwrap();
     assert_eq!(r.list_cruise_accounts(uid).await.unwrap().len(), 2);
 
     r.deactivate_user(8).await.unwrap();
@@ -151,9 +190,16 @@ async fn deactivate_user_deletes_all_accounts() {
 #[tokio::test]
 async fn cross_line_booking_never_overwrites() {
     let r = repo().await;
-    r.upsert_booking(&booking("1234567", Brand::Royal, None, None)).await.unwrap();
+    r.upsert_booking(&booking("1234567", Brand::Royal, None, None))
+        .await
+        .unwrap();
     let err = r
-        .upsert_booking(&booking("1234567", Brand::Princess, Some("X637"), Some("USD")))
+        .upsert_booking(&booking(
+            "1234567",
+            Brand::Princess,
+            Some("X637"),
+            Some("USD"),
+        ))
         .await
         .unwrap_err();
     assert!(
@@ -166,16 +212,23 @@ async fn cross_line_booking_never_overwrites() {
     assert_eq!(all[0].voyage_code, None);
 
     // Same-line brand change (Royal -> Celebrity) is still allowed.
-    r.upsert_booking(&booking("1234567", Brand::Celebrity, None, None)).await.unwrap();
+    r.upsert_booking(&booking("1234567", Brand::Celebrity, None, None))
+        .await
+        .unwrap();
     assert_eq!(r.list_bookings().await.unwrap()[0].brand, Brand::Celebrity);
 }
 
 #[tokio::test]
 async fn upsert_booking_links_sailing() {
     let r = repo().await;
-    r.upsert_booking(&booking("9999999", Brand::Princess, Some("X637"), Some("USD")))
-        .await
-        .unwrap();
+    r.upsert_booking(&booking(
+        "9999999",
+        Brand::Princess,
+        Some("X637"),
+        Some("USD"),
+    ))
+    .await
+    .unwrap();
     let date = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
     let s = r
         .get_sailing(&SailingKey {
@@ -191,7 +244,12 @@ async fn upsert_booking_links_sailing() {
     assert_eq!(s.voyage_code.as_deref(), Some("X637"));
     // The empty-voyage sailing is a different row.
     assert!(r
-        .get_sailing(&SailingKey { brand: Brand::Princess, ship_code: "XX", sail_date: date, voyage_code: None })
+        .get_sailing(&SailingKey {
+            brand: Brand::Princess,
+            ship_code: "XX",
+            sail_date: date,
+            voyage_code: None
+        })
         .await
         .unwrap()
         .is_none());
@@ -221,12 +279,20 @@ async fn search_catalog_scoped_to_user() {
     let r = repo().await;
     let a = user(&r, 1).await;
     let b = user(&r, 2).await;
-    r.upsert_booking(&booking("AAA1111", Brand::Royal, None, None)).await.unwrap();
-    r.upsert_booking(&booking("BBB2222", Brand::Royal, None, None)).await.unwrap();
+    r.upsert_booking(&booking("AAA1111", Brand::Royal, None, None))
+        .await
+        .unwrap();
+    r.upsert_booking(&booking("BBB2222", Brand::Royal, None, None))
+        .await
+        .unwrap();
     r.subscribe_user_to_booking("AAA1111", a).await.unwrap();
     r.subscribe_user_to_booking("BBB2222", b).await.unwrap();
-    r.upsert_catalog_entry(&entry("AAA1111", "Soda Package")).await.unwrap();
-    r.upsert_catalog_entry(&entry("BBB2222", "Soda Package")).await.unwrap();
+    r.upsert_catalog_entry(&entry("AAA1111", "Soda Package"))
+        .await
+        .unwrap();
+    r.upsert_catalog_entry(&entry("BBB2222", "Soda Package"))
+        .await
+        .unwrap();
 
     let hits = r.search_catalog(a, "soda", 10).await.unwrap();
     assert_eq!(hits.len(), 1);

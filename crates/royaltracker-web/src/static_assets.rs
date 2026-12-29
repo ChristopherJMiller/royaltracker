@@ -10,11 +10,7 @@ struct Assets;
 pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     // Default route → index.html (SPA shell).
-    let asset_name = if path.is_empty() {
-        "index.html"
-    } else {
-        path
-    };
+    let asset_name = if path.is_empty() { "index.html" } else { path };
 
     match Assets::get(asset_name) {
         Some(content) => {

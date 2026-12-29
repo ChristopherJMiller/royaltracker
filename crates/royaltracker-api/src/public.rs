@@ -349,9 +349,8 @@ impl PublicClient {
                     promo_label: price.and_then(|pr| pr.best_price_label()),
                     base_label: price.and_then(|pr| pr.best_base_label()),
                     currency: price.and_then(|pr| pr.currency.clone()),
-                    unit_label: price.and_then(|pr| {
-                        pr.sales_unit.as_ref().and_then(|u| u.label.clone())
-                    }),
+                    unit_label: price
+                        .and_then(|pr| pr.sales_unit.as_ref().and_then(|u| u.label.clone())),
                     child_cents: None,
                 });
             }

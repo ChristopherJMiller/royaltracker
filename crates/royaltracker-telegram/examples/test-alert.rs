@@ -9,7 +9,10 @@ use royaltracker_types::Diff;
 async fn main() -> anyhow::Result<()> {
     let toml: toml::Value =
         toml::from_str(&std::fs::read_to_string("config.toml")?).expect("config.toml");
-    let token = toml["telegram"]["bot_token"].as_str().expect("bot_token").to_string();
+    let token = toml["telegram"]["bot_token"]
+        .as_str()
+        .expect("bot_token")
+        .to_string();
     // Prefer admin_chat_id; fall back to $ROYALTRACKER_TEST_CHAT_ID for ad-hoc runs.
     let chat_id = toml["telegram"]["admin_chat_id"]
         .as_integer()

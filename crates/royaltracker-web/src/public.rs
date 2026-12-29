@@ -101,7 +101,11 @@ enum ScheduleStep {
     Unavailable,
 }
 
-fn schedule_step(fetched_at: Option<Instant>, retry_after: Option<Instant>, now: Instant) -> ScheduleStep {
+fn schedule_step(
+    fetched_at: Option<Instant>,
+    retry_after: Option<Instant>,
+    now: Instant,
+) -> ScheduleStep {
     if fetched_at.is_some_and(|at| now.saturating_duration_since(at) < SCHEDULE_TTL) {
         return ScheduleStep::Serve;
     }
@@ -117,7 +121,11 @@ impl ScheduleCache {
     /// The current step plus the cached copy (fresh or stale), if any.
     fn peek(&self) -> (ScheduleStep, Option<Arc<Vec<PrincessVoyage>>>) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let step = schedule_step(st.data.as_ref().map(|(at, _)| *at), st.retry_after, Instant::now());
+        let step = schedule_step(
+            st.data.as_ref().map(|(at, _)| *at),
+            st.retry_after,
+            Instant::now(),
+        );
         (step, st.data.as_ref().map(|(_, v)| v.clone()))
     }
 
@@ -172,8 +180,12 @@ fn parse_brand(s: &str) -> Result<Brand, ApiErr> {
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate, ApiErr> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|_| (StatusCode::BAD_REQUEST, "bad sail_date (want YYYY-MM-DD)".into()))
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            "bad sail_date (want YYYY-MM-DD)".into(),
+        )
+    })
 }
 
 fn db_err(e: impl std::fmt::Display) -> ApiErr {
@@ -184,9 +196,16 @@ fn db_err(e: impl std::fmt::Display) -> ApiErr {
 fn require_voyage(brand: Brand, voyage: Option<&str>) -> Result<Option<&str>, ApiErr> {
     let voyage = voyage.map(str::trim).filter(|v| !v.is_empty());
     if brand == Brand::Princess && voyage.is_none() {
-        return Err((StatusCode::BAD_REQUEST, "voyage required for princess".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "voyage required for princess".into(),
+        ));
     }
-    Ok(if brand == Brand::Princess { voyage } else { None })
+    Ok(if brand == Brand::Princess {
+        voyage
+    } else {
+        None
+    })
 }
 
 #[derive(Serialize)]
@@ -216,8 +235,6 @@ struct SailingsQuery {
     ship: String,
 }
 
-
-
 #[derive(Serialize, Debug, PartialEq, Eq)]
 struct SailingOption {
     sail_date: String,
@@ -227,7 +244,10 @@ struct SailingOption {
 }
 
 fn schedule_unavailable() -> ApiErr {
-    (StatusCode::BAD_GATEWAY, "schedule temporarily unavailable".into())
+    (
+        StatusCode::BAD_GATEWAY,
+        "schedule temporarily unavailable".into(),
+    )
 }
 
 /// Current schedule, refetched (single attempt) when absent or older than 24 h.
@@ -287,9 +307,9 @@ fn find_voyage<'a>(
     date: NaiveDate,
     voyage: &str,
 ) -> Option<&'a PrincessVoyage> {
-    schedule
-        .iter()
-        .find(|v| v.voyage_code == voyage && v.ship_code.eq_ignore_ascii_case(ship) && v.sail_date == date)
+    schedule.iter().find(|v| {
+        v.voyage_code == voyage && v.ship_code.eq_ignore_ascii_case(ship) && v.sail_date == date
+    })
 }
 
 /// Validate a client-supplied Princess voyage against the cached schedule
@@ -307,7 +327,11 @@ async fn resolve_princess_voyage(
 }
 
 /// Upcoming voyages of one Princess ship from a schedule (already sorted).
-fn princess_options(schedule: &[PrincessVoyage], ship: &str, today: NaiveDate) -> Vec<SailingOption> {
+fn princess_options(
+    schedule: &[PrincessVoyage],
+    ship: &str,
+    today: NaiveDate,
+) -> Vec<SailingOption> {
     schedule
         .iter()
         .filter(|v| v.ship_code == ship && v.sail_date >= today)
@@ -330,7 +354,11 @@ async fn sailings(
     let brand = parse_brand(&q.brand)?;
     if brand == Brand::Princess {
         let sched = princess_schedule(&s).await?;
-        return Ok(Json(princess_options(&sched, &q.ship, Utc::now().date_naive())));
+        return Ok(Json(princess_options(
+            &sched,
+            &q.ship,
+            Utc::now().date_naive(),
+        )));
     }
     let dates = s
         .public_client
@@ -372,9 +400,18 @@ mod tests {
         assert!(find_voyage(&s, "ST", d, "4702A").is_some());
         // Ship matches case-insensitively; callers key sailings by the
         // schedule's canonical code.
-        assert_eq!(find_voyage(&s, "st", d, "4702A").map(|m| m.ship_code.as_str()), Some("ST"));
+        assert_eq!(
+            find_voyage(&s, "st", d, "4702A").map(|m| m.ship_code.as_str()),
+            Some("ST")
+        );
         assert!(find_voyage(&s, "RU", d, "4702A").is_none());
-        assert!(find_voyage(&s, "ST", NaiveDate::from_ymd_opt(2027, 1, 3).unwrap(), "4702A").is_none());
+        assert!(find_voyage(
+            &s,
+            "ST",
+            NaiveDate::from_ymd_opt(2027, 1, 3).unwrap(),
+            "4702A"
+        )
+        .is_none());
         assert!(find_voyage(&s, "ST", d, "NOPE").is_none());
     }
 
@@ -389,23 +426,41 @@ mod tests {
 
         // Fresh → serve (even with a pending back-off).
         assert_eq!(schedule_step(fresh, None, now), ScheduleStep::Serve);
-        assert_eq!(schedule_step(fresh, failed_recently, now), ScheduleStep::Serve);
+        assert_eq!(
+            schedule_step(fresh, failed_recently, now),
+            ScheduleStep::Serve
+        );
         // Stale and not retry-blocked → refresh.
         assert_eq!(schedule_step(stale, None, now), ScheduleStep::Refresh);
-        assert_eq!(schedule_step(stale, failed_long_ago, now), ScheduleStep::Refresh);
+        assert_eq!(
+            schedule_step(stale, failed_long_ago, now),
+            ScheduleStep::Refresh
+        );
         // Failed recently → serve stale without fetching.
-        assert_eq!(schedule_step(stale, failed_recently, now), ScheduleStep::ServeStale);
+        assert_eq!(
+            schedule_step(stale, failed_recently, now),
+            ScheduleStep::ServeStale
+        );
         // Nothing cached → refresh, unless a fetch failed recently → error.
         assert_eq!(schedule_step(None, None, now), ScheduleStep::Refresh);
-        assert_eq!(schedule_step(None, failed_long_ago, now), ScheduleStep::Refresh);
-        assert_eq!(schedule_step(None, failed_recently, now), ScheduleStep::Unavailable);
+        assert_eq!(
+            schedule_step(None, failed_long_ago, now),
+            ScheduleStep::Refresh
+        );
+        assert_eq!(
+            schedule_step(None, failed_recently, now),
+            ScheduleStep::Unavailable
+        );
     }
 
     #[test]
     fn princess_prices_require_voyage() {
         assert!(require_voyage(Brand::Princess, None).is_err());
         assert!(require_voyage(Brand::Royal, None).is_ok());
-        assert_eq!(require_voyage(Brand::Princess, Some("4702A")).unwrap(), Some("4702A"));
+        assert_eq!(
+            require_voyage(Brand::Princess, Some("4702A")).unwrap(),
+            Some("4702A")
+        );
     }
 
     #[test]
@@ -458,8 +513,15 @@ async fn prices(
         Some(v) => Some(resolve_princess_voyage(&s, &q.ship, date, v).await?),
         None => None,
     };
-    let ship = matched.as_ref().map_or(q.ship.as_str(), |m| m.ship_code.as_str());
-    let key = SailingKey { brand, ship_code: ship, sail_date: date, voyage_code: voyage };
+    let ship = matched
+        .as_ref()
+        .map_or(q.ship.as_str(), |m| m.ship_code.as_str());
+    let key = SailingKey {
+        brand,
+        ship_code: ship,
+        sail_date: date,
+        voyage_code: voyage,
+    };
 
     let cached = s.repo.latest_sailing_prices(&key).await.map_err(db_err)?;
     let cutoff = Utc::now() - Duration::hours(FRESH_HOURS);
@@ -485,11 +547,20 @@ async fn prices(
                 .map(royaltracker_core::princess_fetch_outcome);
             (r, Some(m.currency.as_str()))
         }
-        None => (s.public_client.fetch_public_products(brand, &q.ship, date).await, None),
+        None => (
+            s.public_client
+                .fetch_public_products(brand, &q.ship, date)
+                .await,
+            None,
+        ),
     };
     match fetch {
         Ok(PublicFetch::Products(products)) => {
-            let sailing_id = s.repo.upsert_sailing(&key, currency).await.map_err(db_err)?;
+            let sailing_id = s
+                .repo
+                .upsert_sailing(&key, currency)
+                .await
+                .map_err(db_err)?;
             for p in &products {
                 let tracked_id = s
                     .repo
@@ -601,7 +672,10 @@ async fn subscribe(
     Json(body): Json<SubscribeReq>,
 ) -> Result<Response, ApiErr> {
     let Some(identity) = s.identity.as_ref() else {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, "subscribe not enabled".into()));
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "subscribe not enabled".into(),
+        ));
     };
 
     // Anti-abuse: verify Turnstile server-side (fail closed).
@@ -610,7 +684,10 @@ async fn subscribe(
         .as_deref()
         .ok_or((StatusCode::BAD_REQUEST, "missing turnstile token".into()))?;
     if !device::verify_turnstile(&identity.http, &identity.turnstile_secret, token, None).await {
-        return Err((StatusCode::FORBIDDEN, "turnstile verification failed".into()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "turnstile verification failed".into(),
+        ));
     }
 
     let brand = parse_brand(&body.brand)?;
@@ -649,7 +726,11 @@ async fn subscribe(
                 .push
                 .as_ref()
                 .ok_or((StatusCode::BAD_REQUEST, "push subscription required".into()))?;
-            (p.endpoint.clone(), Some(p.p256dh.clone()), Some(p.auth.clone()))
+            (
+                p.endpoint.clone(),
+                Some(p.p256dh.clone()),
+                Some(p.auth.clone()),
+            )
         }
     };
 
@@ -666,12 +747,19 @@ async fn subscribe(
         Some(v) => Some(resolve_princess_voyage(&s, &body.ship, date, v).await?),
         None => None,
     };
-    let ship = matched.as_ref().map_or(body.ship.as_str(), |m| m.ship_code.as_str());
+    let ship = matched
+        .as_ref()
+        .map_or(body.ship.as_str(), |m| m.ship_code.as_str());
     let currency = matched.as_ref().map(|m| m.currency.as_str());
     let sailing_id = s
         .repo
         .upsert_sailing(
-            &SailingKey { brand, ship_code: ship, sail_date: date, voyage_code: voyage },
+            &SailingKey {
+                brand,
+                ship_code: ship,
+                sail_date: date,
+                voyage_code: voyage,
+            },
             currency,
         )
         .await
@@ -718,7 +806,10 @@ async fn subscribe(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json");
     if set_cookie {
-        builder = builder.header(header::SET_COOKIE, device::set_cookie_header(&device_id, key));
+        builder = builder.header(
+            header::SET_COOKIE,
+            device::set_cookie_header(&device_id, key),
+        );
     }
     Ok(builder.body(axum::body::Body::from(json)).unwrap())
 }

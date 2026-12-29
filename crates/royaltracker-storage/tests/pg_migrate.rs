@@ -10,7 +10,11 @@ async fn legacy_user_becomes_rcg_account_and_combo_voyages_coexist() {
         eprintln!("PG_TEST_URL not set; skipping");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
 
     // Migrate to 0011 first, insert a legacy user + booking + deck plan, then the rest.
     let full = sqlx::migrate!("../../migrations/postgres");
@@ -39,10 +43,12 @@ async fn legacy_user_becomes_rcg_account_and_combo_voyages_coexist() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO deck_plans (ship_code, deck, image_url) VALUES ('OA', 5, 'http://x/5.png')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO deck_plans (ship_code, deck, image_url) VALUES ('OA', 5, 'http://x/5.png')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     full.run(&pool).await.unwrap();
 
@@ -127,7 +133,11 @@ async fn booking_upsert_keeps_cabin_details_on_a_blank_refresh(url: &str) {
         .find(|x| x.reservation_id == "PG1234")
         .unwrap();
     assert_eq!(
-        (got.stateroom.as_deref(), got.deck_name.as_deref(), got.cabin_category.as_deref()),
+        (
+            got.stateroom.as_deref(),
+            got.deck_name.as_deref(),
+            got.cabin_category.as_deref()
+        ),
         (Some("D123"), Some("Dolphin"), Some("Deluxe Balcony"))
     );
 
@@ -142,7 +152,11 @@ async fn booking_upsert_keeps_cabin_details_on_a_blank_refresh(url: &str) {
         .find(|x| x.reservation_id == "PG1234")
         .unwrap();
     assert_eq!(
-        (got.stateroom.as_deref(), got.deck_name.as_deref(), got.cabin_category.as_deref()),
+        (
+            got.stateroom.as_deref(),
+            got.deck_name.as_deref(),
+            got.cabin_category.as_deref()
+        ),
         (Some("C456"), None, Some("Inside")),
         "a new cabin doesn't inherit the old cabin's deck"
     );

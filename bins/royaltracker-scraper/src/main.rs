@@ -7,8 +7,7 @@ use royaltracker_config::{Config, PacingSettings};
 use royaltracker_core::princess::PRINCESS_NO_BOOKING_MSG;
 use royaltracker_core::{
     apply_order_reads, discover_account, read_account_orders, run_public_sweep, run_scrape_cycle,
-    unread_bookings,
-    sleep_with_jitter, AccountDiscovery, PublicSweepConfig,
+    sleep_with_jitter, unread_bookings, AccountDiscovery, PublicSweepConfig,
 };
 use royaltracker_crypto::Cipher;
 use royaltracker_notify::{Dispatcher, Notifier, WebPushChannel};
@@ -35,7 +34,9 @@ fn pacing(p: &PacingSettings) -> PacingConfig {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .with_target(false)
         .init();
 
@@ -81,7 +82,14 @@ async fn main() -> Result<()> {
             let sweep_cfg = PublicSweepConfig {
                 window: Duration::from_secs(cfg.public_sweep_window_minutes * 60),
             };
-            let o = run_public_sweep(&public_client, princess_client.as_ref(), &repo as &dyn PriceRepo, &dispatcher, &sweep_cfg).await;
+            let o = run_public_sweep(
+                &public_client,
+                princess_client.as_ref(),
+                &repo as &dyn PriceRepo,
+                &dispatcher,
+                &sweep_cfg,
+            )
+            .await;
             info!(
                 sailings = o.sailings_fetched,
                 prices = o.prices_recorded,
@@ -132,9 +140,12 @@ async fn main() -> Result<()> {
         } else {
             Vec::new()
         };
-        match discover_for_account(&repo, &cipher, &dispatcher, &cfg.rcg_basic_auth_b64, active).await {
+        match discover_for_account(&repo, &cipher, &dispatcher, &cfg.rcg_basic_auth_b64, active)
+            .await
+        {
             Ok(d) => {
-                order_reads.extend(read_account_orders(&d.rcg_clients, &d.order_targets, order_gap).await);
+                order_reads
+                    .extend(read_account_orders(&d.rcg_clients, &d.order_targets, order_gap).await);
                 order_reads.extend(unread_bookings(&user_bookings, &d.order_targets, today));
                 for (brand, client) in d.rcg_clients {
                     clients_by_brand.entry(brand).or_insert(client);
@@ -185,7 +196,11 @@ async fn main() -> Result<()> {
         warn!("could not tell which bookings each account should read; booked items left as they were");
         Default::default()
     };
-    info!(reads = reads_total, fresh_bookings = fresh_orders.len(), "order history refreshed");
+    info!(
+        reads = reads_total,
+        fresh_bookings = fresh_orders.len(),
+        "order history refreshed"
+    );
 
     // Phase B: per-booking price scrape with fan-out. Each watched product is
     // fetched exactly once regardless of how many users share the booking.
@@ -245,7 +260,8 @@ async fn discover_for_account(
     basic_auth_b64: &str,
     active: &ActiveAccount,
 ) -> anyhow::Result<AccountDiscovery> {
-    let password_bytes = cipher.decrypt(&active.account.password_nonce, &active.account.password_ct)?;
+    let password_bytes =
+        cipher.decrypt(&active.account.password_nonce, &active.account.password_ct)?;
     let password = String::from_utf8(password_bytes)?;
 
     // Pass the notifier so cabin assignments/reassignments detected during
@@ -284,7 +300,10 @@ async fn dump_orders(cfg: &Config) -> Result<()> {
         .list_active_cruise_accounts()
         .await
         .context("list cruise accounts")?;
-    for active in accounts.iter().filter(|a| a.account.line == CruiseLine::Rcg) {
+    for active in accounts
+        .iter()
+        .filter(|a| a.account.line == CruiseLine::Rcg)
+    {
         let password_bytes =
             cipher.decrypt(&active.account.password_nonce, &active.account.password_ct)?;
         let password = String::from_utf8(password_bytes)?;
@@ -309,7 +328,13 @@ async fn dump_orders(cfg: &Config) -> Result<()> {
                 continue;
             };
             let summary = match client
-                .fetch_order_history(t.brand, &t.ship_code, &t.sail_wire, &t.passenger_id, &t.reservation_id)
+                .fetch_order_history(
+                    t.brand,
+                    &t.ship_code,
+                    &t.sail_wire,
+                    &t.passenger_id,
+                    &t.reservation_id,
+                )
                 .await
             {
                 Ok(v) => v,
@@ -327,11 +352,20 @@ async fn dump_orders(cfg: &Config) -> Result<()> {
             let mut details = Vec::new();
             for code in codes {
                 match client
-                    .fetch_order_detail(t.brand, &t.ship_code, &t.sail_wire, &code, &t.passenger_id, &t.reservation_id)
+                    .fetch_order_detail(
+                        t.brand,
+                        &t.ship_code,
+                        &t.sail_wire,
+                        &code,
+                        &t.passenger_id,
+                        &t.reservation_id,
+                    )
                     .await
                 {
                     Ok(v) => details.push(v),
-                    Err(e) => warn!(account = active.account.id, error = %e, "dump: order detail failed"),
+                    Err(e) => {
+                        warn!(account = active.account.id, error = %e, "dump: order detail failed")
+                    }
                 }
             }
             // Scrub as one document so an id aliases the same way everywhere
