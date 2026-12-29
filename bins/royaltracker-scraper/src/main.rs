@@ -5,15 +5,15 @@ use royaltracker_api::{
 };
 use royaltracker_config::{Config, PacingSettings};
 use royaltracker_core::{
-    apply_order_reads, discover_account, discover_and_record_login, read_account_orders,
-    run_public_sweep, run_scrape_cycle, sleep_with_jitter, unread_bookings, AccountDiscovery,
-    LoginFailureKind, LoginRecord, PublicSweepConfig,
+    apply_order_reads, discover_account, discover_and_record_login, login_failure_kind,
+    read_account_orders, run_public_sweep, run_scrape_cycle, sleep_with_jitter, unread_bookings,
+    AccountDiscovery, LoginFailureKind, LoginRecord, PublicSweepConfig,
 };
 use royaltracker_crypto::Cipher;
 use royaltracker_notify::{Dispatcher, Notifier, WebPushChannel};
 use royaltracker_storage::{connect, ActiveAccount, DefaultRepo, PriceRepo};
-use royaltracker_telegram::bot;
-use royaltracker_types::{Booking, Brand, CruiseLine};
+use royaltracker_telegram::{bot, Bot};
+use royaltracker_types::{Booking, Brand, CruiseAccount, CruiseLine};
 use std::collections::HashMap;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -124,6 +124,10 @@ async fn main() -> Result<()> {
     // False when we can't tell which bookings an RCG account should have read;
     // then no booking counts as freshly read this run.
     let mut order_reads_complete = true;
+    // For the operator: accounts failing 2+ sign-ins in a row, and the lines
+    // for accounts whose streak of 2+ ended this run.
+    let mut failing = Vec::new();
+    let mut recovered = Vec::new();
     for active in &accounts {
         // An RCG account's upcoming bookings that it doesn't read this run
         // (failed login or listing) become failed reads, so the other
@@ -159,29 +163,22 @@ async fn main() -> Result<()> {
         }
         // A failed RCG sign-in is an Ok discovery with no brand logged in, so
         // this goes by the recorded outcome, not by Ok/Err.
-        if let Some(LoginRecord {
-            failure: Some(kind),
-            failures_in_row,
-            ..
-        }) = login
-        {
-            match login_failure_notice(active.account.line, kind, failures_in_row) {
-                Some(text) => {
-                    if let Err(e) =
-                        royaltracker_telegram::send_text(&bot, active.user.telegram_chat_id, text)
-                            .await
-                    {
-                        warn!(account = active.account.id, error = %e, "sign-in notice failed");
-                    }
-                }
-                None => info!(
-                    account = active.account.id,
-                    kind = %kind,
-                    failures_in_row,
-                    "failed sign-in; not telling the user (first in a row, or already told)"
-                ),
-            }
+        let Some(login) = login else { continue };
+        if let Some(kind) = login.failure {
+            tell_user_sign_in_failed(&bot, active, kind, login.failures_in_row).await;
         }
+        match operator_note(&active.account, &login) {
+            Some(OperatorNote::Failing(a)) => failing.push(a),
+            Some(OperatorNote::Recovered(line)) => recovered.push(line),
+            None => {}
+        }
+    }
+
+    // The operator hears about every streak of 2+ each run while it lasts,
+    // with what's needed to report a block (the Akamai reference), and once
+    // when one ends.
+    for text in admin_summary(&failing).into_iter().chain(recovered) {
+        alert_operator(&bot, cfg.telegram.admin_chat_id, &text).await;
     }
 
     let bookings_by_res: HashMap<String, Booking> = repo
@@ -458,6 +455,182 @@ fn login_failure_notice(
     })
 }
 
+/// Send the user [`login_failure_notice`]'s text, if it has one for them.
+async fn tell_user_sign_in_failed(
+    bot: &Bot,
+    active: &ActiveAccount,
+    kind: LoginFailureKind,
+    failures_in_row: i32,
+) {
+    match login_failure_notice(active.account.line, kind, failures_in_row) {
+        Some(text) => {
+            if let Err(e) =
+                royaltracker_telegram::send_text(bot, active.user.telegram_chat_id, text).await
+            {
+                warn!(account = active.account.id, error = %e, "sign-in notice failed");
+            }
+        }
+        None => info!(
+            account = active.account.id,
+            kind = %kind,
+            failures_in_row,
+            "failed sign-in; not telling the user (first in a row, or already told)"
+        ),
+    }
+}
+
+/// Send `text` to `telegram.admin_chat_id`, or log it at WARN when there's
+/// none (absent or 0).
+async fn alert_operator(bot: &Bot, admin_chat_id: Option<i64>, text: &str) {
+    match admin_chat_id {
+        Some(chat_id) => {
+            if let Err(e) = royaltracker_telegram::send_text(bot, chat_id, text).await {
+                warn!(error = %e, alert = text, "operator alert failed");
+            }
+        }
+        None => warn!(
+            alert = text,
+            "operator alert (telegram.admin_chat_id unset)"
+        ),
+    }
+}
+
+/// An account in the operator's summary. Nothing in it names the person:
+/// `error` went through [`for_operator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FailingAccount {
+    id: i64,
+    line: CruiseLine,
+    kind: LoginFailureKind,
+    failures_in_row: i32,
+    error: String,
+}
+
+/// What the operator hears about an account after this run's sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OperatorNote {
+    /// Failing twice or more in a row: listed in this run's summary.
+    Failing(FailingAccount),
+    /// Its streak of 2+ ended this run: a line of its own.
+    Recovered(String),
+}
+
+/// `account` as read before this run, so its `login_failures_in_row` and
+/// `last_login_error` are the previous run's; `login` is this run's.
+fn operator_note(account: &CruiseAccount, login: &LoginRecord) -> Option<OperatorNote> {
+    match login.failure {
+        Some(kind) if login.failures_in_row >= 2 => Some(OperatorNote::Failing(FailingAccount {
+            id: account.id,
+            line: account.line,
+            kind,
+            failures_in_row: login.failures_in_row,
+            error: for_operator(login.error.as_deref().unwrap_or_default(), &account.login),
+        })),
+        None if account.login_failures_in_row >= 2 => {
+            Some(OperatorNote::Recovered(recovered_line(
+                account.id,
+                account.line,
+                account.login_failures_in_row,
+                login_failure_kind(account.last_login_error.as_deref()),
+            )))
+        }
+        _ => None,
+    }
+}
+
+/// The operator's one message per run: every account whose sign-in has
+/// failed twice or more in a row, or `None` when none has.
+fn admin_summary(failing: &[FailingAccount]) -> Option<String> {
+    if failing.is_empty() {
+        return None;
+    }
+    let n = failing.len();
+    let mut text = format!(
+        "⚠️ Sign-in failing on {n} account{} (2+ in a row):",
+        if n == 1 { "" } else { "s" }
+    );
+    for a in failing {
+        text.push_str(&format!(
+            "\n• account {} · {} · {} · {} in a row · {}",
+            a.id,
+            a.line.label(),
+            a.kind,
+            a.failures_in_row,
+            a.error
+        ));
+    }
+    Some(text)
+}
+
+/// The operator's line for an account that signed in again after
+/// `failures_before` (2+) failures in a row, the last of them `kind_before`.
+fn recovered_line(
+    id: i64,
+    line: CruiseLine,
+    failures_before: i32,
+    kind_before: Option<LoginFailureKind>,
+) -> String {
+    let kind = kind_before.map(|k| format!(" ({k})")).unwrap_or_default();
+    format!(
+        "✅ account {id} · {} signs in again after {failures_before} failures in a row{kind}.",
+        line.label()
+    )
+}
+
+/// `error` fit for the operator's chat: the account's login, and anything
+/// shaped like an email address, replaced. Passwords never come back in a
+/// response, and `ApiError::status` already strips JSON token keys.
+fn for_operator(error: &str, login: &str) -> String {
+    let error = if login.len() >= 3 {
+        replace_ignore_ascii_case(error, login, "<login>")
+    } else {
+        error.to_string()
+    };
+    redact_emails(&error)
+}
+
+fn replace_ignore_ascii_case(haystack: &str, needle: &str, with: &str) -> String {
+    // ASCII lowercasing keeps byte offsets, so matches index `haystack` too.
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut last = 0;
+    for (i, m) in lower.match_indices(&needle.to_ascii_lowercase()) {
+        out.push_str(&haystack[last..i]);
+        out.push_str(with);
+        last = i + m.len();
+    }
+    out.push_str(&haystack[last..]);
+    out
+}
+
+/// Replace each `local@host` with `<email>`: an email address, or what is
+/// left of one where the error was cut at 200 chars.
+fn redact_emails(s: &str) -> String {
+    // Anything but whitespace and the punctuation around values in JSON or prose.
+    let part = |c: char| !c.is_whitespace() && !"\"'<>()[]{},;:@".contains(c);
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('@') {
+        let start = rest[..at]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !part(c))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let after = &rest[at + 1..];
+        let end = at + 1 + after.find(|c: char| !part(c)).unwrap_or(after.len());
+        if start < at && end > at + 1 {
+            out.push_str(&rest[..start]);
+            out.push_str("<email>");
+            rest = &rest[end..];
+        } else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,5 +732,181 @@ mod tests {
                 assert_eq!(msg.contains("price checks carry on"), prices, "{msg}");
             }
         }
+    }
+
+    const BLOCKED_ERR: &str =
+        "status 403: blocked by bot protection (Access Denied, ref 18.5f2e1302.1767009587.2a3b4c5d)";
+
+    fn account(
+        id: i64,
+        line: CruiseLine,
+        failures_before: i32,
+        last_error: Option<&str>,
+    ) -> CruiseAccount {
+        CruiseAccount {
+            id,
+            user_id: 1,
+            line,
+            login: "jane.doe@example.com".into(),
+            password_ct: vec![1, 2, 3],
+            password_nonce: vec![4, 5, 6],
+            active: true,
+            last_login_at: None,
+            last_login_error: last_error.map(str::to_string),
+            login_failures_in_row: failures_before,
+        }
+    }
+
+    fn failed(kind: LoginFailureKind, failures_in_row: i32, error: &str) -> LoginRecord {
+        LoginRecord {
+            error: Some(error.into()),
+            failure: Some(kind),
+            failures_in_row,
+        }
+    }
+
+    fn signed_in(error: Option<&str>) -> LoginRecord {
+        LoginRecord {
+            error: error.map(str::to_string),
+            failure: None,
+            failures_in_row: 0,
+        }
+    }
+
+    #[test]
+    fn the_operator_hears_of_every_streak_of_two_or_more_each_run() {
+        let a = account(12, CruiseLine::Princess, 2, Some(BLOCKED_ERR));
+        assert_eq!(
+            operator_note(
+                &account(12, CruiseLine::Princess, 0, None),
+                &failed(Blocked, 1, BLOCKED_ERR)
+            ),
+            None
+        );
+        for n in [2, 3, 9] {
+            let Some(OperatorNote::Failing(f)) =
+                operator_note(&a, &failed(Blocked, n, BLOCKED_ERR))
+            else {
+                panic!("streak {n} not listed");
+            };
+            assert_eq!(
+                f,
+                FailingAccount {
+                    id: 12,
+                    line: CruiseLine::Princess,
+                    kind: Blocked,
+                    failures_in_row: n,
+                    error: BLOCKED_ERR.into(),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn the_operator_hears_once_when_a_streak_of_two_or_more_ends() {
+        let after =
+            |failures_before| account(12, CruiseLine::Princess, failures_before, Some(BLOCKED_ERR));
+        assert_eq!(
+            operator_note(&after(3), &signed_in(None)),
+            Some(OperatorNote::Recovered(
+                "✅ account 12 · Princess signs in again after 3 failures in a row (blocked)."
+                    .into()
+            ))
+        );
+        // Signed in but no booking ends a streak too.
+        let no_booking = Some(royaltracker_core::PRINCESS_NO_BOOKING_MSG);
+        assert!(matches!(
+            operator_note(&after(2), &signed_in(no_booking)),
+            Some(OperatorNote::Recovered(_))
+        ));
+        // A single failure, or none, was never reported, so its end isn't either.
+        assert_eq!(operator_note(&after(1), &signed_in(None)), None);
+        assert_eq!(operator_note(&after(0), &signed_in(None)), None);
+        assert_eq!(
+            recovered_line(15, CruiseLine::Rcg, 2, None),
+            "✅ account 15 · Royal Caribbean & Celebrity signs in again after 2 failures in a row."
+        );
+    }
+
+    #[test]
+    fn admin_summary_lists_each_failing_account() {
+        assert_eq!(admin_summary(&[]), None);
+        let rcg_err = r#"royal: login: status 401: {"error":"invalid_grant"}; celebrity: login: status 401: {"error":"invalid_grant"}"#;
+        let failing = [
+            FailingAccount {
+                id: 12,
+                line: CruiseLine::Princess,
+                kind: Blocked,
+                failures_in_row: 3,
+                error: BLOCKED_ERR.into(),
+            },
+            FailingAccount {
+                id: 15,
+                line: CruiseLine::Rcg,
+                kind: Rejected,
+                failures_in_row: 2,
+                error: rcg_err.into(),
+            },
+        ];
+        assert_eq!(
+            admin_summary(&failing).unwrap(),
+            format!(
+                "⚠️ Sign-in failing on 2 accounts (2+ in a row):\n\
+                 • account 12 · Princess · blocked · 3 in a row · {BLOCKED_ERR}\n\
+                 • account 15 · Royal Caribbean & Celebrity · rejected · 2 in a row · {rcg_err}"
+            )
+        );
+        assert!(admin_summary(&failing[..1])
+            .unwrap()
+            .starts_with("⚠️ Sign-in failing on 1 account (2+ in a row):\n"));
+    }
+
+    #[test]
+    fn admin_summary_names_no_one() {
+        let a = account(12, CruiseLine::Rcg, 2, Some("x"));
+        let error = r#"royal: login: status 401: {"error":"no account JANE.DOE@example.com","help":"write to help@royalcaribbean.com"}"#;
+        let Some(OperatorNote::Failing(f)) = operator_note(&a, &failed(Rejected, 3, error)) else {
+            panic!("not listed");
+        };
+        let text = admin_summary(&[f]).unwrap();
+        for leaked in ["jane", "JANE", "example.com", "royalcaribbean.com", "@"] {
+            assert!(!text.contains(leaked), "{leaked:?} in {text}");
+        }
+        assert!(
+            text.contains("no account <login>") && text.contains("write to <email>"),
+            "{text}"
+        );
+        assert!(text.contains("account 12 · Royal Caribbean & Celebrity · rejected · 3 in a row"));
+
+        // A Princess login id isn't email-shaped: it goes by name.
+        assert_eq!(
+            for_operator(r#"status 401: {"loginId":"jdoe1234"}"#, "JDOE1234"),
+            r#"status 401: {"loginId":"<login>"}"#
+        );
+        // What the operator needs survives.
+        assert_eq!(
+            for_operator(BLOCKED_ERR, "jane.doe@example.com"),
+            BLOCKED_ERR
+        );
+    }
+
+    #[test]
+    fn emails_are_redacted() {
+        assert_eq!(redact_emails("a b@c.d e"), "a <email> e");
+        assert_eq!(
+            redact_emails(r#""first.last+tag@mail.example.co.uk","#),
+            r#""<email>","#
+        );
+        // Cut off at the 200-char cap: still redacted.
+        assert_eq!(
+            redact_emails(r#"{"user":"jane.doe@exa"#),
+            r#"{"user":"<email>"#
+        );
+        // Not an address: an `@` with nothing on one side.
+        assert_eq!(
+            redact_emails("a @ b, trailing@, @lead"),
+            "a @ b, trailing@, @lead"
+        );
+        assert_eq!(redact_emails("<b>café@hôte.fr</b>"), "<b><email></b>");
     }
 }

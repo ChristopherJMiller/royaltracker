@@ -124,10 +124,18 @@ fn default_bind_addr() -> String {
 #[derive(Debug, Clone, Deserialize)]
 pub struct TelegramConfig {
     pub bot_token: String,
-    /// Optional admin chat for system-level messages (startup, errors).
+    /// Optional admin chat for system-level messages (startup, errors, the
+    /// scraper's failing sign-ins). Absent or 0 (the Helm chart's default,
+    /// `adminChatId: 0`) is `None`.
     /// Per-user diffs go to that user's own chat_id stored in the users table.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "zero_is_unset")]
     pub admin_chat_id: Option<i64>,
+}
+
+/// An optional chat id where 0 means unset: the chart always sets
+/// `ROYALTRACKER_TELEGRAM__ADMIN_CHAT_ID`, to "0" when there is none.
+fn zero_is_unset<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(Option::<i64>::deserialize(d)?.filter(|&id| id != 0))
 }
 
 fn default_jitter_minutes() -> u32 {
@@ -151,5 +159,53 @@ impl Config {
             .merge(Toml::file("config.toml"))
             .merge(Env::prefixed("ROYALTRACKER_").split("__"));
         Ok(figment.extract().map_err(Box::new)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn admin_chat_id(toml: &str) -> Option<i64> {
+        Figment::new()
+            .merge(Toml::string(&format!("bot_token = \"t\"\n{toml}")))
+            .extract::<TelegramConfig>()
+            .unwrap()
+            .admin_chat_id
+    }
+
+    #[test]
+    fn admin_chat_id_zero_or_absent_is_unset() {
+        assert_eq!(admin_chat_id(""), None);
+        assert_eq!(admin_chat_id("admin_chat_id = 0"), None);
+        assert_eq!(admin_chat_id("admin_chat_id = 123456789"), Some(123456789));
+        assert_eq!(
+            admin_chat_id("admin_chat_id = -1001234567890"),
+            Some(-1001234567890)
+        );
+    }
+
+    #[test]
+    fn admin_chat_id_from_the_chart_env() {
+        // As the chart renders it: always set, "0" for none. (Rendered with
+        // `quote` alone, a values-file id came out as "1.23456789e+08",
+        // which fails to load: hence `int64` in the template.)
+        for (raw, want) in [("0", None), ("123456789", Some(123456789))] {
+            std::env::set_var("RT_CONFIG_TEST_ADMIN_CHAT_ID", raw);
+            let got = Figment::new()
+                .merge(Toml::string("bot_token = \"t\""))
+                .merge(Env::prefixed("RT_CONFIG_TEST_"))
+                .extract::<TelegramConfig>()
+                .unwrap()
+                .admin_chat_id;
+            assert_eq!(got, want, "{raw}");
+        }
+        std::env::set_var("RT_CONFIG_TEST_ADMIN_CHAT_ID", "1.23456789e+08");
+        assert!(Figment::new()
+            .merge(Toml::string("bot_token = \"t\""))
+            .merge(Env::prefixed("RT_CONFIG_TEST_"))
+            .extract::<TelegramConfig>()
+            .is_err());
+        std::env::remove_var("RT_CONFIG_TEST_ADMIN_CHAT_ID");
     }
 }

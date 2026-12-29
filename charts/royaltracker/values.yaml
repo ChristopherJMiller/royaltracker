@@ -60,7 +60,8 @@ publicUrl: ""                     # required; e.g. "https://royaltracker.example
 # Log level. `info` is plenty; `debug` is verbose.
 logLevel: info
 
-# Optional admin chat for system messages (startup, errors). 0 disables.
+# Optional admin chat for system messages (startup, errors, failing sign-ins).
+# 0 disables.
 adminChatId: 0
 
 # Scraper jitter window (minutes); 0 = fire immediately, useful for one-off runs.

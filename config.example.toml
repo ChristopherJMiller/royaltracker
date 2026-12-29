@@ -19,4 +19,4 @@ encryption_key_b64 = "REPLACE_ME_32_BYTES_BASE64"
 
 [telegram]
 bot_token      = "REPLACE_ME"
-admin_chat_id  = 0    # optional; system messages go here. Omit / 0 to disable.
+admin_chat_id  = 0    # optional; system messages (e.g. failing sign-ins) go here. Omit / 0 to disable.

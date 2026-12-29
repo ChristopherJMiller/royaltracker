@@ -31,7 +31,7 @@ Shared env block: pulls config from configSecret and database from database.secr
 - name: ROYALTRACKER_WEB__BIND_ADDR
   value: "0.0.0.0:{{ .Values.bot.port }}"
 - name: ROYALTRACKER_TELEGRAM__ADMIN_CHAT_ID
-  value: {{ .Values.adminChatId | quote }}
+  value: {{ .Values.adminChatId | int64 | quote }}
 - name: ROYALTRACKER_JITTER_MINUTES
   value: {{ .Values.jitterMinutes | quote }}
 {{- if .Values.public.enabled }}
