@@ -99,6 +99,7 @@ Subscribe the account's user to the booking. Link the booking to its `sailings` 
   - Structure discovery so a list of bookings can be plugged in later. Don't hard-code "exactly one".
   - If the account lands on no booking context (e.g. a picker page, or `sfccKeepAlive` returns no `bookingInfo`), record that on the account. Tell the user plainly: "Signed in to Princess, but couldn't open a booking: multi-booking accounts aren't supported yet." Never silently find zero trips.
   - Don't hold phase 2 on this.
+- **Since 2026-12-30** discovery signs in through the app route (§9.1a), which lists every journey, so every upcoming booking on the account is persisted. The no-booking message now means the account has no upcoming Princess cruise; its text stays, as migration 0017 matches on it.
 
 ### 5.4 Princess prices
 
@@ -320,6 +321,27 @@ Common traits:
      - `specialServices.items[] {type, number, desc, paxIncluded}` (e.g. a Premier package);
      - pricing.
      - the cabin: `cabinNumber` (deck letter + number, e.g. `D123`), `deck` (e.g. `DOLPHIN`), `categoryName`. The account client reads these once per login, right after `sfccKeepAlive`, best-effort (added 2026-10-26).
+
+### 9.1a Login through the app (OceanNow), the primary route since 2026-12-30
+
+From 2026-12-28 Akamai refused the website sign-in in §9.1 from the tracker's address (`403 Access Denied` on `gw.api.princess.com`, with every TLS fingerprint tried). The Princess Cruises app (MedallionClass, `com.carnival.gxi.princesscruises`) signs in through Carnival's OceanNow service on `ocean.com` (AWS, no Akamai), with the same Princess account:
+
+1. **Sign in.** `POST https://oceannow.prod.ocean.com/api/loginGuest`
+   - Headers `Content-Type: application/json`, `x-application: MedallionClass`.
+   - Body `{"username": "<login>", "password": "<password>"}`.
+   - Returns `authToken` and `journeys[]`. Each journey has `bookingNumber`, `shipId` (`PC-` + the Princess ship code, e.g. `PC-XP`; other Carnival lines use other prefixes), `shipName`, `startDate`/`endDate` (`2027-10-09T09:00:00`, ship time), `bookedRoomNumber`, `paxNumber`, `journeyId`, ports and a time-zone offset.
+   - Beside them: the guest's name, birthday, email and other personal details. Never read, stored or logged.
+   - Every journey on the account is listed, so accounts with several bookings work.
+   - Refused credentials come back as **HTTP 502** whose JSON carries `"statusCode": 401` and a message quoting the login. The client reads that as a 401 with a fixed body (`sign_in_error`), so it classifies as rejected and no login lands in stored errors.
+2. **Voyage code.** `GET https://oceanready-orchestration.prod.ocean.com:8443/v1/voyage/<shipId>/<startDate>` with `Authorization: Bearer <authToken>` and `x-application: MedallionClass`.
+   - Returns `{propertyCode, voyageNumber, voyageType, status, startDate, endDate, …}`. `voyageNumber` is the voyage code §9.2 prices by (`X742` for the booking the website had stored as `X742`).
+   - Without a token it answers 401.
+
+What the app route does not give: the cabin's deck name and category, the booking currency, and the passenger sequence number. Discovery carries those over from the stored booking (the website's record, while it signed in) and keeps a stored cabin while the app names the same room. A new booking takes the currency of its stored sailing, else USD.
+
+The website route in §9.1 is still tried when the app route fails for any reason but refused credentials, so a wrong password costs one attempt, not two. When both fail, the error names both (`app: login: …; web: login: …`).
+
+Found by reading the app's Hermes bundle (`getVoyageDetails` → `oceanReadyOrchestrationAxios8443.get('/v1/voyage/' + propertyCode + '/' + date)`), and checked once with the owner's account through a local relay that printed only the answer's shape.
 
 ### 9.2 Prices (no account; guest)
 

@@ -19,8 +19,9 @@ pub use diff::detect_diff;
 pub use jitter::{jittered_delay, sleep_with_jitter};
 pub use login::{login_failure_kind, LoginFailureKind};
 pub use princess::{
-    booking_from_context, discover_princess, merge_products, princess_fetch_outcome,
-    PrincessExtrasCache, PrincessPriceCache, PRINCESS_NO_BOOKING_MSG,
+    booking_from_app, booking_from_context, discover_princess, merge_products,
+    princess_fetch_outcome, princess_sign_in, PrincessExtrasCache, PrincessPriceCache,
+    PrincessSignIn, PRINCESS_NO_BOOKING_MSG,
 };
 pub use public_sweep::{run_public_sweep, PublicSweepConfig, PublicSweepOutcome};
 pub use scrape::{run_scrape_cycle, ScrapeOutcome};

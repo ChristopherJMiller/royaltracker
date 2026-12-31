@@ -1,0 +1,66 @@
+{
+  "authToken": "SYNTHETIC-TOKEN-0000000000",
+  "refreshToken": "",
+  "userId": "oc0000000000000000000000000000000000",
+  "firstName": "Pat",
+  "lastName": "Example",
+  "email": "pat@example.com",
+  "birthday": "1990-01-01",
+  "journeys": [
+    {
+      "journeyId": "2500000000000000000000000000000000f4",
+      "bookingNumber": "AB12CD",
+      "paxNumber": "AB12CD01",
+      "shipId": "PC-XP",
+      "shipName": "Discovery Princess",
+      "startDate": "2027-10-09T09:00:00",
+      "endDate": "2027-10-16T09:30:00",
+      "bookedRoomNumber": "L123",
+      "startingPortID": "SEA",
+      "endingPortID": "SEA",
+      "timeZoneOffset": -420,
+      "safetyStation": "A",
+      "userId": "oc0000000000000000000000000000000000"
+    },
+    {
+      "journeyId": "2500000000000000000000000000000000a1",
+      "bookingNumber": "EF34GH",
+      "shipId": "PC-SK",
+      "shipName": "Sky Princess",
+      "startDate": "2027-03-01T16:00:00",
+      "endDate": "2027-03-08T07:00:00",
+      "bookedRoomNumber": "  "
+    },
+    {
+      "journeyId": "2500000000000000000000000000000000b2",
+      "bookingNumber": "OLD999",
+      "shipId": "PC-RU",
+      "shipName": "Ruby Princess",
+      "startDate": "2026-05-01T16:00:00",
+      "endDate": "2026-05-08T07:00:00",
+      "bookedRoomNumber": "D456"
+    },
+    {
+      "journeyId": "2500000000000000000000000000000000c3",
+      "bookingNumber": "ZZ0001",
+      "shipId": "HA-NA",
+      "shipName": "Not a Princess ship",
+      "startDate": "2027-06-01T16:00:00",
+      "endDate": "2027-06-08T07:00:00"
+    },
+    {
+      "journeyId": "2500000000000000000000000000000000d4",
+      "bookingNumber": "",
+      "shipId": "PC-EN",
+      "startDate": "2027-07-01T16:00:00",
+      "endDate": "2027-07-08T07:00:00"
+    },
+    {
+      "journeyId": "2500000000000000000000000000000000e5",
+      "bookingNumber": "IJ56KL",
+      "shipId": "PC-../x",
+      "startDate": "2027-08-01T16:00:00",
+      "endDate": "2027-08-08T07:00:00"
+    }
+  ]
+}

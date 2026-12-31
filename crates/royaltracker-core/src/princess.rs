@@ -1,10 +1,18 @@
-//! Princess account discovery: one login, one booking context, persisted.
+//! Princess account discovery: one sign-in, every upcoming booking it finds,
+//! persisted.
+//!
+//! The sign-in goes through the Princess app's service (OceanNow) first, as
+//! the website sits behind bot protection that has refused it since
+//! 2026-12-28. The website is tried only when the app route fails for a
+//! reason other than refused credentials, so a wrong password costs one
+//! attempt, not two.
 
 use crate::bookings::DiscoveryReport;
 use royaltracker_api::princess::{
-    PrincessAccountClient, PrincessBookingContext, PrincessGuestClient,
+    PrincessAccountClient, PrincessAppBooking, PrincessAppClient, PrincessBookingContext,
+    PrincessGuestClient,
 };
-use royaltracker_api::{ApiError, PublicFetch, PublicProduct};
+use royaltracker_api::{ApiError, LoginFailureKind, PublicFetch, PublicProduct};
 use royaltracker_storage::{PriceRepo, SailingKey};
 use royaltracker_types::{Booking, Brand, CruiseAccount, User};
 use std::collections::HashMap;
@@ -14,6 +22,46 @@ use tracing::warn;
 
 pub const PRINCESS_NO_BOOKING_MSG: &str =
     "Signed in to Princess, but couldn't open a booking — multi-booking accounts aren't supported yet.";
+
+/// The currency a Princess booking is priced in when nothing names one: the
+/// app route doesn't, and most Princess bookings are in US dollars.
+const DEFAULT_CURRENCY: &str = "USD";
+
+/// What a Princess sign-in found.
+#[derive(Debug)]
+pub enum PrincessSignIn {
+    /// The app route: every upcoming Princess booking on the account.
+    App(Vec<PrincessAppBooking>),
+    /// The website route: the one booking its session opens on, if any.
+    Web(Option<PrincessBookingContext>),
+}
+
+/// Sign in to Princess: the app route, then the website when the app route
+/// failed for any reason but refused credentials. When both fail the error
+/// names both, `app: login: …; web: login: …`, which classifies like RCG's
+/// per-brand errors.
+pub async fn princess_sign_in(login: &str, password: &str) -> anyhow::Result<PrincessSignIn> {
+    let today = chrono::Utc::now().date_naive();
+    // One client per call: a cookie jar must not be shared across accounts.
+    let app = match PrincessAppClient::new()?
+        .bookings(login, password, today)
+        .await
+    {
+        Ok(found) => return Ok(PrincessSignIn::App(found)),
+        Err(e) => e,
+    };
+    if app.login_failure_kind() == LoginFailureKind::Rejected {
+        return Err(app.into());
+    }
+    warn!(error = %app, "princess app sign-in failed; trying the website");
+    match PrincessAccountClient::new()?
+        .login_and_context(login, password)
+        .await
+    {
+        Ok(ctx) => Ok(PrincessSignIn::Web(ctx)),
+        Err(web) => Err(anyhow::anyhow!("app: login: {app}; web: login: {web}")),
+    }
+}
 
 /// Map a Princess booking context to a `Booking`: tracking fields plus the cabin
 /// when `booking/summary` reported one.
@@ -37,17 +85,86 @@ pub fn booking_from_context(ctx: &PrincessBookingContext, account_id: i64) -> Bo
     }
 }
 
-/// Log in to Princess once (no retry), persist the booking and subscribe the user.
+/// Whether two ways of writing a cabin name the same one: equal once spaces
+/// and case are set aside, or, when one has no deck letter, equal digits
+/// (`123` and `D123`; never `C123` and `D123`).
+fn same_cabin(a: &str, b: &str) -> bool {
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase())
+            .collect()
+    };
+    let (a, b) = (norm(a), norm(b));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let digits = |s: &str| -> String { s.chars().filter(char::is_ascii_digit).collect() };
+    let lettered = |s: &str| s.chars().any(|c| c.is_ascii_alphabetic());
+    (!lettered(&a) || !lettered(&b)) && !digits(&a).is_empty() && digits(&a) == digits(&b)
+}
+
+/// Map an app-route booking to a `Booking`. The app names the room but not
+/// its deck or category, and gives no currency or passenger number, so
+/// those come from `prior`, the stored record of the same booking (the
+/// website's, while it signed in): its cabin is kept while the app names
+/// the same room, and dropped with its details when the app names another.
+/// `voyage_code` and `currency` are resolved by the caller.
+pub fn booking_from_app(
+    b: &PrincessAppBooking,
+    account_id: i64,
+    prior: Option<&Booking>,
+    voyage_code: String,
+    currency: String,
+) -> Booking {
+    let known = prior.and_then(|p| p.stateroom.as_deref());
+    let keep_cabin = match (b.room.as_deref(), known) {
+        (Some(room), Some(known)) => same_cabin(room, known),
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    let (stateroom, deck_name, cabin_category) = match prior {
+        Some(p) if keep_cabin => (
+            p.stateroom.clone(),
+            p.deck_name.clone(),
+            p.cabin_category.clone(),
+        ),
+        _ => (b.room.clone(), None, None),
+    };
+    Booking {
+        reservation_id: b.booking_id.clone(),
+        brand: Brand::Princess,
+        account_id: format!("princess:{account_id}"),
+        ship_code: b.ship_code.clone(),
+        sail_date: b.sail_date,
+        passenger_id: prior.and_then(|p| p.passenger_id.clone()),
+        nights: b.nights.or_else(|| prior.and_then(|p| p.nights)),
+        package_code: None,
+        stateroom,
+        assigned_stateroom: None,
+        assigned_hidden_since: None,
+        voyage_code: Some(voyage_code),
+        currency: Some(currency),
+        deck_name,
+        cabin_category,
+    }
+}
+
+/// Sign in to Princess once, persist every booking found and subscribe the
+/// user to each.
 pub async fn discover_princess(
     repo: &dyn PriceRepo,
     user: &User,
     account: &CruiseAccount,
     password: &str,
 ) -> anyhow::Result<DiscoveryReport> {
-    // One client per call: its cookie jar must not be shared across accounts.
-    let client = PrincessAccountClient::new()?;
-    let ctx = client.login_and_context(&account.login, password).await?;
-    persist_context(repo, user, account, ctx).await
+    match princess_sign_in(&account.login, password).await? {
+        PrincessSignIn::App(found) => persist_app_bookings(repo, user, account, found).await,
+        PrincessSignIn::Web(ctx) => persist_context(repo, user, account, ctx).await,
+    }
 }
 
 pub(crate) async fn persist_context(
@@ -65,32 +182,113 @@ pub(crate) async fn persist_context(
         return Ok(report);
     };
     let booking = booking_from_context(&ctx, account.id);
-    let key = SailingKey {
-        brand: Brand::Princess,
-        ship_code: &ctx.ship_code,
-        sail_date: ctx.sail_date,
-        voyage_code: Some(&ctx.voyage_code),
+    match save_booking(repo, user, &booking).await {
+        Ok(()) => report.persisted = 1,
+        Err(e) => report.errors.push(e),
+    }
+    Ok(report)
+}
+
+pub(crate) async fn persist_app_bookings(
+    repo: &dyn PriceRepo,
+    user: &User,
+    account: &CruiseAccount,
+    found: Vec<PrincessAppBooking>,
+) -> anyhow::Result<DiscoveryReport> {
+    let mut report = DiscoveryReport {
+        logins_ok: 1,
+        ..Default::default()
     };
-    if let Err(e) = repo.upsert_sailing(&key, Some(&ctx.currency)).await {
-        warn!(error = %e, "princess upsert_sailing failed");
-        report.errors.push(format!("sailing: {e}"));
+    if found.is_empty() {
+        report.errors.push(PRINCESS_NO_BOOKING_MSG.to_string());
         return Ok(report);
     }
-    if let Err(e) = repo.upsert_booking(&booking).await {
+    let known = match repo.list_bookings_for_user(user.id).await {
+        Ok(k) => k,
+        Err(e) => {
+            // Without them a stored cabin's deck and category would be lost.
+            warn!(error = %e, "princess list_bookings_for_user failed");
+            report.errors.push(format!("bookings: {e}"));
+            return Ok(report);
+        }
+    };
+    for b in &found {
+        let prior = known
+            .iter()
+            .find(|k| k.brand == Brand::Princess && k.reservation_id == b.booking_id);
+        let Some(voyage_code) = b
+            .voyage_code
+            .clone()
+            .or_else(|| prior.and_then(|p| p.voyage_code.clone()))
+        else {
+            warn!(ship = %b.ship_code, sail_date = %b.sail_date, "princess booking voyage code unknown; skipped");
+            report.errors.push(format!(
+                "voyage code unknown for {} sailing {}",
+                b.ship_code, b.sail_date
+            ));
+            continue;
+        };
+        let currency = match prior.and_then(|p| p.currency.clone()) {
+            Some(c) => c,
+            None => sailing_currency(repo, b, &voyage_code)
+                .await
+                .unwrap_or_else(|| DEFAULT_CURRENCY.to_string()),
+        };
+        let booking = booking_from_app(b, account.id, prior, voyage_code, currency);
+        match save_booking(repo, user, &booking).await {
+            Ok(()) => report.persisted += 1,
+            Err(e) => report.errors.push(e),
+        }
+    }
+    Ok(report)
+}
+
+/// The currency stored on the booking's sailing, if any.
+async fn sailing_currency(
+    repo: &dyn PriceRepo,
+    b: &PrincessAppBooking,
+    voyage_code: &str,
+) -> Option<String> {
+    let key = SailingKey {
+        brand: Brand::Princess,
+        ship_code: &b.ship_code,
+        sail_date: b.sail_date,
+        voyage_code: Some(voyage_code),
+    };
+    match repo.get_sailing(&key).await {
+        Ok(s) => s.and_then(|s| s.currency),
+        Err(e) => {
+            warn!(error = %e, "princess get_sailing failed");
+            None
+        }
+    }
+}
+
+/// Upsert the booking's sailing and the booking, and subscribe the user.
+/// The error names the step that failed.
+async fn save_booking(repo: &dyn PriceRepo, user: &User, booking: &Booking) -> Result<(), String> {
+    let key = SailingKey {
+        brand: Brand::Princess,
+        ship_code: &booking.ship_code,
+        sail_date: booking.sail_date,
+        voyage_code: booking.voyage_code.as_deref(),
+    };
+    if let Err(e) = repo.upsert_sailing(&key, booking.currency.as_deref()).await {
+        warn!(error = %e, "princess upsert_sailing failed");
+        return Err(format!("sailing: {e}"));
+    }
+    if let Err(e) = repo.upsert_booking(booking).await {
         warn!(error = %e, "princess upsert_booking failed");
-        report.errors.push(format!("upsert: {e}"));
-        return Ok(report);
+        return Err(format!("upsert: {e}"));
     }
     if let Err(e) = repo
         .subscribe_user_to_booking(&booking.reservation_id, user.id)
         .await
     {
         warn!(error = %e, "princess subscribe_user_to_booking failed");
-        report.errors.push(format!("subscribe: {e}"));
-        return Ok(report);
+        return Err(format!("subscribe: {e}"));
     }
-    report.persisted = 1;
-    Ok(report)
+    Ok(())
 }
 
 /// Merge excursions and extras into one map keyed by product code. Excursions
@@ -543,6 +741,117 @@ mod tests {
         assert_eq!(b.deck_name.as_deref(), Some("Dolphin"));
         assert_eq!(b.cabin_category, None);
         assert_eq!(b.assigned_stateroom, None, "Princess has no GTY recovery");
+    }
+
+    fn app_booking(room: Option<&str>, voyage: Option<&str>) -> PrincessAppBooking {
+        PrincessAppBooking {
+            booking_id: "AB12CD".into(),
+            ship_code: "XP".into(),
+            voyage_code: voyage.map(Into::into),
+            sail_date: NaiveDate::from_ymd_opt(2027, 10, 9).unwrap(),
+            nights: Some(7),
+            room: room.map(Into::into),
+        }
+    }
+
+    /// The booking as the website stored it: cabin with deck and category,
+    /// its currency and passenger number.
+    fn stored() -> Booking {
+        let mut c = ctx();
+        c.ship_code = "XP".into();
+        c.voyage_code = "X742".into();
+        c.currency = "CAD".into();
+        c.cabin = Some(PrincessCabin {
+            number: "L123".into(),
+            deck_name: Some("Lido".into()),
+            category: Some("Balcony".into()),
+        });
+        booking_from_context(&c, 7)
+    }
+
+    #[test]
+    fn cabins_match_across_spellings_but_not_decks() {
+        assert!(same_cabin("L123", "L123"));
+        assert!(same_cabin("l 123", "L123"));
+        assert!(
+            same_cabin("123", "L123"),
+            "the app may leave off the deck letter"
+        );
+        assert!(!same_cabin("C123", "D123"));
+        assert!(!same_cabin("L125", "L123"));
+        assert!(!same_cabin("", "L123"));
+        assert!(!same_cabin("GTY", "L123"));
+    }
+
+    #[test]
+    fn app_booking_keeps_what_the_website_knew() {
+        let prior = stored();
+        let b = booking_from_app(
+            &app_booking(Some("L123"), Some("X742")),
+            7,
+            Some(&prior),
+            "X742".into(),
+            "CAD".into(),
+        );
+        assert_eq!(b.reservation_id, "AB12CD");
+        assert_eq!(b.brand, Brand::Princess);
+        assert_eq!(b.account_id, "princess:7");
+        assert_eq!(b.ship_code, "XP");
+        assert_eq!(b.nights, Some(7));
+        assert_eq!(b.voyage_code.as_deref(), Some("X742"));
+        assert_eq!(b.currency.as_deref(), Some("CAD"));
+        assert_eq!(b.passenger_id.as_deref(), Some("P1"));
+        assert_eq!(b.stateroom.as_deref(), Some("L123"));
+        assert_eq!(b.deck_name.as_deref(), Some("Lido"));
+        assert_eq!(b.cabin_category.as_deref(), Some("Balcony"));
+
+        // No room from the app: the stored cabin stays, details and all.
+        let b = booking_from_app(
+            &app_booking(None, None),
+            7,
+            Some(&prior),
+            "X742".into(),
+            "CAD".into(),
+        );
+        assert_eq!(b.stateroom.as_deref(), Some("L123"));
+        assert_eq!(b.deck_name.as_deref(), Some("Lido"));
+    }
+
+    #[test]
+    fn app_booking_with_a_new_cabin_drops_the_old_details() {
+        let b = booking_from_app(
+            &app_booking(Some("L125"), Some("X742")),
+            7,
+            Some(&stored()),
+            "X742".into(),
+            "CAD".into(),
+        );
+        assert_eq!(b.stateroom.as_deref(), Some("L125"));
+        assert_eq!(b.deck_name, None);
+        assert_eq!(b.cabin_category, None);
+    }
+
+    #[test]
+    fn first_app_booking_has_only_what_the_app_gives() {
+        let b = booking_from_app(
+            &app_booking(Some("L123"), Some("X742")),
+            7,
+            None,
+            "X742".into(),
+            "USD".into(),
+        );
+        assert_eq!(b.stateroom.as_deref(), Some("L123"));
+        assert!(b.deck_name.is_none() && b.cabin_category.is_none());
+        assert!(b.passenger_id.is_none());
+        assert!(b.assigned_stateroom.is_none() && b.package_code.is_none());
+        let b = booking_from_app(
+            &app_booking(None, Some("X742")),
+            7,
+            None,
+            "X742".into(),
+            "USD".into(),
+        );
+        assert!(b.stateroom.is_none());
     }
 
     #[test]

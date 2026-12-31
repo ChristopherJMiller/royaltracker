@@ -323,7 +323,7 @@ async fn check_success(resp: wreq::Response) -> Result<serde_json::Value, ApiErr
 
 /// Return the body of a 2xx response; otherwise [`ApiError::status`]. Never
 /// includes request headers.
-async fn check_ok(resp: wreq::Response) -> Result<String, ApiError> {
+pub(super) async fn check_ok(resp: wreq::Response) -> Result<String, ApiError> {
     let status = resp.status();
     let body = resp.text().await?;
     if status.is_success() {

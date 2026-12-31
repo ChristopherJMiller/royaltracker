@@ -1,0 +1,11 @@
+{
+  "propertyCode": "PC-XP",
+  "voyageNumber": "X742",
+  "voyageType": "PHYSICAL",
+  "status": "ACTIVE",
+  "startDate": "2027-10-09T00:00:00",
+  "endDate": "2027-10-16T00:00:00",
+  "cabinVersion": "1",
+  "protocol": "STANDARD",
+  "voyageConfiguration": []
+}

@@ -3,12 +3,17 @@
 //! identical with and without it). See spec §9.2.
 
 mod account;
+mod app;
 mod catalog;
 mod schedule;
 
 pub use account::{
     basic_auth_value, parse_booking_summary, parse_departure, parse_keep_alive, summary_app_id,
     PrincessAccountClient, PrincessBookingContext, PrincessCabin,
+};
+pub use app::{
+    parse_journeys, parse_voyage_number, sign_in_error, upcoming, PrincessAppBooking,
+    PrincessAppClient, PrincessAppJourney,
 };
 pub use catalog::{apply_product_details, category_name, parse_search_hits};
 pub use schedule::{parse_schedule, PrincessVoyage};

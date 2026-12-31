@@ -653,9 +653,14 @@ async fn test_login(
             anyhow::bail!(errors.join("; "))
         }
         CruiseLine::Princess => {
-            let client = royaltracker_api::princess::PrincessAccountClient::new()?;
-            match client.login_and_context(login, password).await? {
-                Some(ctx) => Ok(ctx.ship_code),
+            let ship = match royaltracker_core::princess_sign_in(login, password).await? {
+                royaltracker_core::PrincessSignIn::App(found) => {
+                    found.into_iter().next().map(|b| b.ship_code)
+                }
+                royaltracker_core::PrincessSignIn::Web(ctx) => ctx.map(|c| c.ship_code),
+            };
+            match ship {
+                Some(ship) => Ok(ship),
                 None => anyhow::bail!(royaltracker_core::PRINCESS_NO_BOOKING_MSG),
             }
         }
